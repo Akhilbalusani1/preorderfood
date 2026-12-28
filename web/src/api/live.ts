@@ -2,7 +2,7 @@ import type { LiveEvent, LiveFeed, Me } from '@pof/shared';
 import { useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { toast } from '../lib/toast.ts';
-import { request } from './client.ts';
+import { isCode, request } from './client.ts';
 
 const CHATTING = 2_500;
 const WATCHING = 6_000;
@@ -48,8 +48,10 @@ export function useLive(me: Me | null | undefined) {
         for (const event of data.events) if (!known.has(event.id)) hear(event, cursor !== '');
         known = new Set(data.events.map((event) => event.id));
         cursor = data.cursor;
-      } catch {
-        // Offline, signed out or an outage: the pages say so themselves. The cursor stays, so nothing is skipped.
+      } catch (error) {
+        // The session ended, perhaps in another tab: asking who is signed in updates the whole page and ends this.
+        if (isCode(error, 'NOT_SIGNED_IN')) refresh(['me']);
+        // Offline or an outage: the pages say so themselves. The cursor stays, so nothing is skipped.
         wait = Math.max(wait, 10_000);
       } finally {
         asking = false;

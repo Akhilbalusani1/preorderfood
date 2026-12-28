@@ -55,13 +55,15 @@ function useChange<Input, Output>(run: (input: Input) => Promise<Output>, stale:
 const PUBLIC = ['me', 'restaurants', 'restaurant', 'slots', 'quote'];
 export const useMe = () => useQuery({ queryKey: ['me'], queryFn: () => get<Me | null>('/auth/me'), staleTime: 60_000 });
 
+/** Nothing private cached for a previous person may survive. */
+const forgetPrivate = (client: QueryClient) => client.removeQueries({ predicate: (q) => !PUBLIC.includes(String(q.queryKey[0])) });
+
 function useSignIn<Input>(path: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (body: Input) => send<Me>(path, 'POST', body),
     onSuccess: (me) => {
-      // Nothing private cached for a previous person may survive.
-      client.removeQueries({ predicate: (q) => !PUBLIC.includes(String(q.queryKey[0])) });
+      forgetPrivate(client);
       client.setQueryData(['me'], me);
     },
   });
@@ -73,9 +75,12 @@ export function useLogout() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => send<void>('/auth/logout', 'POST'),
-    onSuccess: () => {
-      client.clear();
+    onSuccess: async () => {
+      // An answer still on its way must not sign the person back in on screen.
+      await client.cancelQueries();
+      // Not client.clear(): that forgets who is watching, so the menu would go on showing the signed-in links.
       client.setQueryData(['me'], null);
+      forgetPrivate(client);
     },
   });
 }

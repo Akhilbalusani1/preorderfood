@@ -115,6 +115,8 @@ test('offline, outage and expired sessions explain themselves', async ({ page, c
   await context.setOffline(true);
   await bookButton(page).click();
   await expect(page.getByRole('alert')).toContainText('You are offline');
+  // Without the background requests, which may notice the ended session just before the click does.
+  await page.route(/\/api\/v1\/(live|bookings\?view)/, (route) => route.abort());
   await context.setOffline(false);
   await context.clearCookies();
   await bookButton(page).click();
@@ -160,4 +162,27 @@ test('profile and password can be changed', async ({ page }) => {
   await page.getByLabel('Password').fill('a different password');
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('link', { name: 'My bookings' })).toBeVisible();
+});
+
+test('regression: signing out updates the whole page at once and stops asking for news', async ({ page }) => {
+  await newCustomer(page);
+  await page.goto('/join');
+  await expect(page.getByRole('link', { name: 'My bookings' })).toBeVisible();
+  const refused: string[] = [];
+  page.on('response', (r) => r.status() === 401 && refused.push(r.url()));
+  await page.getByRole('button', { name: 'Sign out and continue' }).click();
+  await expect(page.getByLabel('Restaurant name')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'My bookings' })).toBeHidden();
+  await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Sign in' })).toBeVisible();
+  // Longer than the pause between two questions.
+  await page.waitForTimeout(7_000);
+  expect(refused).toEqual([]);
+});
+
+test('regression: a page whose session ended elsewhere notices by itself', async ({ page }) => {
+  await newCustomer(page);
+  await page.goto('/');
+  await expect(page.getByRole('link', { name: 'My bookings' })).toBeVisible();
+  await page.context().clearCookies();
+  await expect(page.getByRole('link', { name: 'My bookings' })).toBeHidden({ timeout: 15_000 });
 });

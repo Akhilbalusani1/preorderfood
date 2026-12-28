@@ -10,7 +10,7 @@ Measured on 28 December 2026 on one Windows 11 machine: Node 22.12, MongoDB 8.3.
 |---|---|---|---|---|
 | Server: rules, API, security, outage, on a real replica set | `npm test -w server` | 91 | 0 | 0 |
 | Interface units | `npm test -w web` | 12 | 0 | 0 |
-| Browser journeys, layout, accessibility | `npm run test:e2e` | 40 | 0 | 0 |
+| Browser journeys, layout, accessibility | `npm run test:e2e` | 42 | 0 | 0 |
 | Lint | `npm run lint` | clean | | |
 | Types, all workspaces | `npm run typecheck` | clean | | |
 | Production build | `npm run build` | succeeds; about 508 kB script, 166 kB compressed, and 4 MB of photos loaded as needed | | |
