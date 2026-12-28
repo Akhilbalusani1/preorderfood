@@ -2,7 +2,7 @@
 
 ```
  Browser (React 19)
-   │  same origin, HttpOnly session cookie; one event stream for live updates
+   │  same origin, HttpOnly session cookie; short questions for live updates
    ▼
  Node.js 22 + Express 5 ── serves the built interface, photos and /api/v1 ──▶ mail server (optional)
    │   routes → services → collections
@@ -17,8 +17,9 @@ In development Vite serves the interface on :5173 and passes `/api` to Express o
 | Path | Responsibility |
 |---|---|
 | `shared/src` | Request schemas, response types, money and booking rules used by both sides |
-| `server/src/http` | Express app, middleware, routes, event stream. Thin: parse, authorise, call a service, respond |
+| `server/src/http` | Express app, middleware, routes. Thin: parse, authorise, call a service, respond |
 | `server/src/services` | Business rules and transactions. `seats.ts` holds and frees seats, `slots.ts` decides which times exist |
+| `server/src/main.ts`, `server/src/vercel.ts` | Start the same app as one long-running server, or as a Vercel function (`api/index.js`) |
 | `server/src/mail` | Stores each email, then delivers it when a mail account is set |
 | `server/src/db` | Connection, collection types, validators, indexes |
 | `server/src/payments` | `DepositGateway` boundary; the only implementation is a simulator |
@@ -34,9 +35,10 @@ In development Vite serves the interface on :5173 and passes `/api` to Express o
 **Seats are counted in quarter-hours.** A booking adds its party to each of the six blocks its 90 minutes cover, only where
 `taken + party <= seats`. One full block rolls the whole booking back, so two parties cannot win the last seats.
 
-**Server-sent events, not WebSockets.** Updates only travel from server to browser; everything a person does is an ordinary request.
-An event says what changed, never the content, so the browser fetches it again under the usual access checks. If the stream drops, pages
-still refresh by polling.
+**Short questions, not an open connection.** Signed-in pages ask "anything new for me?" every 2.5 seconds with a conversation on screen,
+every 6 seconds otherwise and every 30 in a hidden tab. An answer says what changed, never the content, so the browser fetches it again under
+the usual access checks. An open connection would be about two seconds faster, but Vercel charges for the whole time one is open, and one
+dashboard left open would use up the free allowance in about a week. Events go through the database, so any copy of the server can answer.
 
 **Email is stored first, sent after.** A slow or broken mail server cannot fail a sign-up, and the admin can see and resend what was not delivered.
 
@@ -60,6 +62,9 @@ still refresh by polling.
 | `photos` | Uploaded images | `restaurantId` |
 | `emails` | Every email and whether it was sent | `at` |
 | `audit_events` | Who changed what | `at` |
+| `live_events` | What changed and who should hear | removed an hour after `at` |
+| `rate_limits` | Attempts per limit, under a fingerprint of the address or email | removed at `resetAt` |
+| `schema_versions` | Which validators and indexes are in place, so a start can skip them | |
 
 Booking lines are copies, so later menu edits cannot alter a receipt. Dishes are archived, never deleted.
 
@@ -72,7 +77,7 @@ All under `/api/v1`. Success is `{ "data": …, "meta"?: … }`. Failure is `{ "
 | Health (outside `/v1`) | `GET /api/health/live`, `/api/health/ready` |
 | Accounts | `POST /auth/register`, `/auth/join`, `/auth/login`, `/auth/logout`, `/auth/password`; `GET`, `PATCH /auth/me` |
 | Browse | `GET /restaurants`, `/restaurants/:slug`, `/restaurants/:slug/slots?date=&party=`, `/photos/:id` |
-| Live | `GET /live` (event stream) |
+| Live | `GET /live?after=` (what changed since) |
 | Guest | `POST /bookings/quote`, `POST /bookings` (needs `Idempotency-Key`), `GET /bookings`, `/bookings/:id`; `POST /bookings/:id/cancel`, `/time`, `/read`; `GET`, `POST /bookings/:id/messages` |
 | Restaurant | `GET /manage`; under `/manage/:rid`: `GET`, `PATCH`; `POST /resubmit`, `/photos`, `/broadcast`; `GET /bookings`; `POST /bookings/:id/status`, `/time`, `/read`; `GET`, `POST /bookings/:id/messages`; `GET`, `POST /menu`; `PATCH`, `DELETE /menu/:itemId` |
 | Admin | under `/admin`: `GET /overview`, `/restaurants`, `/bookings`, `/accounts`, `/emails`, `/activity`; `PATCH /restaurants/:rid`; `POST /restaurants/:rid/review`, `/people`; `DELETE /restaurants/:rid/people/:userId`; `PATCH /accounts/:userId`; `POST /emails/:id/resend` |
@@ -90,7 +95,8 @@ not revealed), 409 conflict with current state, 422 failed validation, 429 too m
 - Limits: sign-in, sign-up, booking, messages and uploads each have their own rate limit.
 - Pages carry a strict content security policy. Logs never hold cookies, passwords, message text or bodies.
 
-## One instance only, for now
+## Several copies of the server
 
-Rate limits and live updates live in the memory of one process. With several, a guest connected to one would miss live updates from another
-(polling would still catch up). Running more than one needs a shared store such as Redis, or MongoDB change streams.
+Nothing that matters is kept in one process: sessions, live events, seats and the limits on sign-in, sign-up, booking, messages and uploads are
+in MongoDB. Only the general flood limit (300 requests a minute per address) counts per copy. On a host that pauses the server after each
+answer, emails and events still on their way are handed to the host to finish.

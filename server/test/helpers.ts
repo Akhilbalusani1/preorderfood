@@ -126,7 +126,7 @@ export async function createWorld(options: Partial<AppOptions> = {}) {
     await database.db.dropDatabase();
     await database.client.close();
   };
-  return { app, database, clock, agent, signUp, restaurant, item, bookingBody, book, booked, manage, close };
+  return { app, config, database, clock, agent, signUp, restaurant, item, bookingBody, book, booked, manage, close };
 }
 export type World = Awaited<ReturnType<typeof createWorld>>;
 

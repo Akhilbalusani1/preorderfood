@@ -13,4 +13,5 @@ A box is ticked only when its acceptance check has been run. Evidence is in [REL
 - [x] **F. Contact:** chat and live updates both ways without reloading
 - [x] **F. Restaurants:** sign up, email to admin, accept, correct, decline, resubmit, suspend; dishes, prices, hours, holidays, visibility
 - [x] **F. New look:** photos with credits, page and booking animation, phone layout, accessibility checks on every page
+- [x] **G. Ready for Vercel:** limits and updates shared by several server copies; emails finish before a pause; function tested alone. **Not deployed**
 - [x] **E. Demonstration:** app running locally, change report delivered, **no deployment**

@@ -29,6 +29,12 @@ const envSchema = z.object({
   ADMIN_EMAIL: z.union([z.literal(''), z.email()]).default(''),
 });
 
+/** What Vercel already knows about itself. Anything set by the owner wins. */
+export function vercelDefaults(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const hosts = [env.VERCEL_PROJECT_PRODUCTION_URL, env.VERCEL_BRANCH_URL, env.VERCEL_URL].filter(Boolean);
+  return { NODE_ENV: 'production', TRUST_PROXY_HOPS: '1', ...(hosts.length > 0 ? { APP_ORIGINS: hosts.map((h) => `https://${h}`).join(',') } : {}) };
+}
+
 export type Config = z.infer<typeof envSchema>;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {

@@ -15,6 +15,8 @@ import {
 } from './support.ts';
 
 test('a visit from booking to table, with chat and a late arrival, all without reloading', async ({ page, browser }) => {
+  // Updates arrive every few seconds, and this journey waits for many of them.
+  test.setTimeout(60_000);
   const guest = await (await browser.newContext()).newPage();
   await newCustomer(guest, 'Ravi Kumar');
   const noProblems = [watchConsole(page), watchConsole(guest)];
@@ -53,7 +55,7 @@ test('a visit from booking to table, with chat and a late arrival, all without r
   await slip.getByRole('button', { name: /^Food is ready/ }).click();
   await expect(guest.getByText(/^Everything is ready/)).toBeVisible();
   await slip.getByRole('button', { name: /^Guests seated/ }).click();
-  await expect(guest.getByText('Enjoy your meal')).toBeVisible();
+  await expect(guest.getByText('Enjoy your meal', { exact: true })).toBeVisible();
   await slip.getByRole('button', { name: /^Finish visit/ }).click();
   await expect(slip).toHaveCount(0);
   await page.getByRole('link', { name: 'History' }).click();

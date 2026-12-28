@@ -7,7 +7,6 @@ import { connectDatabase } from './db/connection.ts';
 import { ensureSchema } from './db/schema.ts';
 import { createApp } from './http/app.ts';
 import { smtpDelivery } from './mail/mailer.ts';
-import { createLiveHub } from './services/live.ts';
 
 const config = loadConfig();
 const logger = pino({
@@ -45,10 +44,9 @@ logger.info({ database: config.MONGODB_DB }, 'MongoDB connected');
 // Lets browser tests run many sign-ins. Ignored in production.
 const limitMultiplier = config.NODE_ENV === 'production' ? 1 : Number(process.env.RATE_LIMIT_MULTIPLIER ?? 1);
 const webDir = fileURLToPath(new URL('../../web/dist', import.meta.url));
-const live = createLiveHub();
 const deliver = smtpDelivery(config);
 if (!deliver) logger.info('SMTP_URL is empty: emails are kept for the admin to read and not sent');
-const app = createApp({ config, database, logger, webDir, limitMultiplier, live, deliver });
+const app = createApp({ config, database, logger, webDir, limitMultiplier, deliver });
 const server = createServer({ requestTimeout: 30_000, headersTimeout: 15_000 }, app);
 server.listen(config.PORT, () => logger.info(`API listening on http://localhost:${config.PORT}`));
 
@@ -59,7 +57,6 @@ async function shutdown(signal: string) {
   logger.info({ signal }, 'Shutting down');
   setTimeout(() => process.exit(1), 10_000).unref();
   server.close();
-  live.closeAll();
   server.closeIdleConnections();
   await new Promise((resolve) => server.once('close', resolve));
   await database.client.close();

@@ -1,4 +1,4 @@
-import type { Bill, BookingStatus, DayHours, DepositStatus, Diet, Holiday, RestaurantStatus, Role } from '@pof/shared';
+import type { Bill, BookingStatus, DayHours, DepositStatus, Diet, Holiday, LiveEvent, RestaurantStatus, Role } from '@pof/shared';
 import type { Binary, Collection, Db, MongoClient, ObjectId } from 'mongodb';
 
 export interface UserDoc {
@@ -138,6 +138,21 @@ export interface AuditDoc {
   detail: string;
 }
 
+/** Who should hear about a change. Removed after an hour. */
+export interface LiveEventDoc {
+  _id: ObjectId;
+  at: Date;
+  user: ObjectId | null;
+  restaurant: ObjectId | null;
+  admins: boolean;
+  event: LiveEvent;
+}
+export interface RateLimitDoc {
+  _id: string;
+  hits: number;
+  resetAt: Date;
+}
+
 export interface Database {
   client: MongoClient;
   db: Db;
@@ -151,4 +166,6 @@ export interface Database {
   photos: Collection<PhotoDoc>;
   emails: Collection<EmailDoc>;
   audit: Collection<AuditDoc>;
+  liveEvents: Collection<LiveEventDoc>;
+  rateLimits: Collection<RateLimitDoc>;
 }

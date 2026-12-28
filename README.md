@@ -68,7 +68,7 @@ No Chrome? Run `npx playwright install chromium` and set `PW_CHANNEL=chromium`.
 | The app says it is briefly unavailable | MongoDB stopped while the app was running. Start `npm run db`; the app reconnects without a restart |
 | `EADDRINUSE` | Something else uses port 4000. Change `PORT` and add the new address to `APP_ORIGINS` in `.env` |
 | `This request did not come from the app` | You opened an address missing from `APP_ORIGINS`. `127.0.0.1` and `localhost` count as different |
-| `Too many attempts` | Rate limit. Wait 15 minutes or restart the server, which clears the counters |
+| `Too many attempts` | Rate limit. Wait 15 minutes. The counters are in the database, so a restart does not clear them |
 | Sign-in fails after editing `.env` | The database keeps the password it was seeded with. Run `npm run db:reset` |
 | Old bookings still show as current | Nobody finished them in the dashboard. Finish them there or run `npm run db:reset` |
 | An email says "Not delivered" | Check `SMTP_URL`, restart, then press **Send again** under Admin > Emails. The server log gives the reason |

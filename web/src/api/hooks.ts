@@ -41,8 +41,8 @@ const get = <T>(path: string) => request<Data<T>>(path).then((r) => r.data);
 const send = <T>(path: string, method: 'POST' | 'PATCH' | 'DELETE', body?: unknown, headers?: Record<string, string>) =>
   request<Data<T> | undefined>(path, { method, body, headers }).then((r) => r?.data as T);
 
-/** Screens are refreshed by the live connection; these slower timers cover the times it is down. */
-const FALLBACK = 30_000;
+/** Screens refresh when useLive hears of a change; this slow timer covers anything it missed. */
+const FALLBACK = 120_000;
 
 /** A mutation that refreshes the given queries once it settles, including after a conflict. */
 function useChange<Input, Output>(run: (input: Input) => Promise<Output>, stale: QueryKey[]) {

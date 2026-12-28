@@ -23,7 +23,7 @@ import type { Mailer } from '../mail/mailer.ts';
 import { recordActivity } from './audit.ts';
 import type { AuthService } from './auth.ts';
 import { toMenuItem } from './browse.ts';
-import type { LiveHub } from './live.ts';
+import type { LiveFeedService } from './live.ts';
 
 const ACTIVITY_PAGE = 30;
 const ADMIN_PAGE = 50;
@@ -82,7 +82,7 @@ export function assertRestaurantAccess(user: UserDoc, restaurantId: ObjectId) {
   if (user.role !== 'admin' && !assigned) throw forbidden();
 }
 
-export function createRestaurantService(database: Database, auth: AuthService, mailer: Mailer, live: LiveHub, publicUrl: string) {
+export function createRestaurantService(database: Database, auth: AuthService, mailer: Mailer, live: LiveFeedService, publicUrl: string) {
   const { client, restaurants, menuItems, users, sessions, bookings, photos } = database;
 
   async function find(restaurantId: ObjectId) {

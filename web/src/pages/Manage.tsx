@@ -637,17 +637,19 @@ function Standing({ restaurant: r }: { restaurant: ManagedRestaurant }) {
 /** The emergency switch. Turning it off hides the restaurant at once and offers to warn guests who already booked. */
 function Visibility({ restaurant: r }: { restaurant: ManagedRestaurant }) {
   const save = useSaveRestaurant(r.id);
-  const { data: upcoming } = useRestaurantBookings(r.id, 'active', 1);
+  const { data: upcoming, refetch } = useRestaurantBookings(r.id, 'active', 1);
   const [warning, setWarning] = useState(false);
   const shown = save.isPending ? (save.variables.visible ?? r.visible) : r.visible;
   if (r.status !== 'approved') return null;
+  // Asks again after hiding: someone may have booked in the seconds before.
+  const offerWarning = async () => setWarning(!!(await refetch()).data?.meta.total);
   return (
     <div className={`visibility ${shown ? '' : 'visibility-off'}`}>
       <Switch
         label="Visible to customers"
         checked={shown}
         disabled={save.isPending}
-        onChange={(visible) => save.mutate({ visible }, { onSuccess: () => setWarning(!visible && !!upcoming?.meta.total) })}
+        onChange={(visible) => save.mutate({ visible }, { onSuccess: () => void (visible ? setWarning(false) : offerWarning()) })}
       />
       <p role="status">{shown ? 'Customers can find you and book.' : 'Hidden. Nobody can find you or book.'}</p>
       {save.error && <Problem error={save.error} />}

@@ -4,6 +4,7 @@ dist/
 .env.*
 !.env.example
 .data/
+.vercel/
 *.log
 test-results/
 playwright-report/

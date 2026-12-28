@@ -1,68 +1,58 @@
-# Deployment plan
+# Deployment plan: Vercel and MongoDB Atlas
 
-**Status: not carried out.** Nothing has been deployed, pushed or configured on any host. Work starts only when the owner replies
+**Status: prepared and tested locally, not carried out.** Nothing has been pushed or published. That starts only when the owner replies
 **PROCEED TO DEPLOY**.
 
 ## Shape
 
-One Node web service that serves both the interface and the API, plus one MongoDB Atlas cluster in a nearby region (Mumbai suits the audience).
-Any host that runs a long-lived Node process works. A static or purely serverless host is a poor fit: rate limits and live updates live in process memory
-and the database pool expects a process that stays up.
+Vercel serves the interface and photos from its network and runs the API as one function in Mumbai (`bom1`). MongoDB Atlas holds the data.
+`vercel.json` describes all of it: build commands, addresses, security headers. The same code still runs as one ordinary server with `npm start`,
+so another host remains possible.
 
-## Decisions for the owner
+## What the owner does
 
-1. Which host and which Atlas account. Check current prices and free-tier limits at the time; they change, and none were verified here.
-2. The public address.
-3. Whether the public site carries the fictional demo data.
-4. Who the first administrator is.
-
-## Before anything is pushed
-
-The repository gives no sign of an attached host, but one could be connected from the host's side.
-Check the host dashboards and the repository's GitHub settings first: pushing a branch can start a preview deployment.
-
-## Settings
+1. **Atlas:** create a cluster, in Mumbai if offered. Create a database user with the `readWrite` and `dbAdmin` roles on the database
+   `preorderfood` only. Under network access, allow `0.0.0.0/0`: Vercel's outgoing addresses change, so the long random password is what protects it.
+2. **Vercel, project settings, environment variables, Production only:**
 
 | Setting | Value |
 |---|---|
-| Build | `npm ci --include=dev && npm run build` |
-| Start | `npm start` |
-| Health check | `/api/health/ready` |
-| `NODE_ENV` | `production` |
-| `APP_ORIGINS` | The exact public address, `https` only. The server refuses to start otherwise |
-| `TRUST_PROXY_HOPS` | Number of proxies in front, usually `1`. Too high lets callers dodge rate limits; too low makes all visitors share one |
-| `MONGODB_URI`, `MONGODB_DB` | From Atlas, entered in the host's secret store by the owner |
-| `PUBLIC_URL` | The public address, used for links in emails |
-| `SMTP_URL`, `MAIL_FROM`, `ADMIN_EMAIL` | The mail account and where sign-ups go. Secrets, entered by the owner |
-| `PORT` | Usually supplied by the host |
+| `MONGODB_URI` | The connection string from Atlas |
+| `MONGODB_DB` | `preorderfood` |
+| `SMTP_URL`, `MAIL_FROM`, `ADMIN_EMAIL` | Optional. The mail account and where sign-ups go |
+| `APP_ORIGINS`, `PUBLIC_URL` | Only with your own domain: its exact `https://` address. Vercel's addresses are recognised by themselves |
 
-Atlas database user: `readWrite` plus the `collMod` action on this one database, because the server refreshes validators when it starts.
-Limit network access to the host's outgoing addresses where the host publishes them.
+   Mark `MONGODB_URI` and `SMTP_URL` as sensitive. Never send them in chat or put them in a file in this repository.
+3. **First admin:** register normally on the live site. Then, in Atlas under Browse Collections, open `users` and change that account's `role`
+   from `customer` to `admin`. No form can make an admin.
 
 ## Steps
 
-1. Create the cluster and database user. Turn on backups if the plan has them.
-2. Create the service from `rebuild/v2` with automatic deployment **off**.
-3. Enter the settings, deploy once, wait for `/api/health/ready` to return 200. Collections and indexes are created on start.
-4. If demo data is wanted, run `npm run db:seed` once with a new, strong `DEMO_PASSWORD`. This creates an **admin** account with that password,
-   so do not publish it.
-5. Without demo data, register normally, then set that one account's `role` to `admin` in Atlas. No sign-up path can create an admin.
-6. Check: HTTPS, sign-in, a restaurant sign-up with its email, one booking from request to finished with live updates and chat, one cancellation, a second address refused, and the logs.
-7. Merge to `main` only after that passes.
+1. Push `rebuild/v2`. `main` is not changed.
+2. Create a new Vercel project from the repository, production branch `rebuild/v2`. Do not touch other projects.
+3. Enter the settings, deploy, and wait for `/api/health/ready` to answer 200. Collections and indexes are created by themselves.
+4. Check: secure cookie, sign-up of a restaurant and its email, approval, one booking from request to finished with chat between two browsers,
+   a photo upload, one cancellation, a second address refused, and the function logs.
+5. Merge to `main` and make it the production branch only after that passes.
 
-## Going back
+Do not run the demo seed on the live database: it creates an admin with a known email address.
 
-The service holds no state. Redeploy the previous build. Validators are refreshed by whichever version starts, so take a database backup
-before any release that changes the schema. The original code is on `main`, but it uses a different database and cannot read this one.
+## Changing the live site later
 
-The proxy in front must not buffer `/api/v1/live`, which is a long-lived event stream.
+Change and test locally, push, and Vercel builds a preview address first. Previews have no database settings, so they cannot touch live data;
+they show the interface only. Vercel keeps earlier versions, and one click brings one back. Back up the database before a change to stored data.
+
+## Limits of the free plan
+
+From Vercel's documentation, read on 28 December 2026: 1 million function calls, 4 hours of active processor time and 360 GB-hours of memory a month.
+Beyond that a free account's sites can be paused until support is contacted. A dashboard open and visible for 10 hours every day makes about 180,000 calls a
+month, so the free plan suits a trial with a few restaurants, not a business. Check Vercel's terms on commercial use before taking real restaurants.
 
 ## Needed before real customers
 
 - A payment provider behind the existing `DepositGateway` boundary, including webhooks, refunds and reconciliation. Today no money moves.
 - Verified email addresses, password recovery, and SMS or push notices for people without the page open.
 - A way to check that a restaurant is genuine beyond reading its details.
-- Error alerting and uptime checks.
-- A shared store for rate limits and live updates if more than one instance runs.
+- Error alerting, uptime checks and database backups.
 - Tax treatment, food-licence display, privacy notice and terms, reviewed by someone qualified.
-- A load test on the chosen host. Local timings do not predict it.
+- A load test on the host. Local timings do not predict it.

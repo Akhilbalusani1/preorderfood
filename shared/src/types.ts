@@ -168,10 +168,18 @@ export interface ActivityEvent {
   detail: string;
 }
 
-/** Pushed to signed-in browsers. It says what to reload, never the content itself. */
+/** Sent to signed-in browsers. It says what to reload, never the content itself. */
 export type LiveEvent =
   | { kind: 'booking'; bookingId: string; restaurantId: string; what: 'new' | 'status' | 'time' | 'message'; title: string }
   | { kind: 'restaurant'; restaurantId: string; title: string };
+/** What happened since a page last asked. The last few events may repeat; their ids tell. */
+export interface LiveFeed {
+  events: (LiveEvent & { id: string })[];
+  /** Sent back with the next question. */
+  cursor: string;
+  /** The page was away too long for a complete answer and should reload everything. */
+  missed: boolean;
+}
 
 export interface PageMeta {
   page: number;

@@ -4,9 +4,11 @@ import type { ErrorRequestHandler, Request, RequestHandler, Response } from 'exp
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import { MongoNetworkError, MongoServerSelectionError, MongoTopologyClosedError, ObjectId } from 'mongodb';
 import type { z } from 'zod';
-import type { UserDoc } from '../db/collections.ts';
+import type { Database, UserDoc } from '../db/collections.ts';
 import { AppError, forbidden } from '../errors.ts';
 import type { AuthService } from '../services/auth.ts';
+import type { Background } from '../services/live.ts';
+import { mongoLimitStore } from './limit-store.ts';
 
 export function parse<S extends z.ZodType>(schema: S, value: unknown): z.output<S> {
   const result = schema.safeParse(value);
@@ -82,14 +84,19 @@ const limiter = (limit: number, minutes: number, extra: Parameters<typeof rateLi
     ...extra,
   });
 
-/** Counters live in this process; several instances would need a shared store. */
-export function createLimits(multiplier: number) {
+/**
+ * Limits that protect accounts and people count in the database. The general one counts in this process: it only
+ * softens floods, and should not cost a database write on every request.
+ */
+export function createLimits(database: Database, background: Background, multiplier: number) {
   const n = (limit: number) => limit * multiplier;
+  const store = (name: string) => ({ store: mongoLimitStore(database, name, background) });
   return {
     everything: limiter(n(300), 1),
-    register: limiter(n(10), 60),
-    signInByIp: limiter(n(40), 15, { skipSuccessfulRequests: true }),
+    register: limiter(n(10), 60, store('register')),
+    signInByIp: limiter(n(40), 15, { ...store('sign-in-ip'), skipSuccessfulRequests: true }),
     signInByAccount: limiter(n(8), 15, {
+      ...store('sign-in-account'),
       skipSuccessfulRequests: true,
       keyGenerator: (req) =>
         `${ipKeyGenerator(req.ip ?? '')}|${String((req.body as { email?: unknown } | undefined)?.email ?? '')
@@ -97,10 +104,10 @@ export function createLimits(multiplier: number) {
           .toLowerCase()
           .slice(0, 254)}`,
     }),
-    password: limiter(n(8), 15, { skipSuccessfulRequests: true }),
-    book: limiter(n(20), 10),
-    message: limiter(n(30), 1),
-    upload: limiter(n(60), 10),
+    password: limiter(n(8), 15, { ...store('password'), skipSuccessfulRequests: true }),
+    book: limiter(n(20), 10, store('book')),
+    message: limiter(n(30), 1, store('message')),
+    upload: limiter(n(60), 10, store('upload')),
   };
 }
 export type Limits = ReturnType<typeof createLimits>;

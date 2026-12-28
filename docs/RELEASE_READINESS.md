@@ -8,7 +8,7 @@ Measured on 28 December 2026 on one Windows 11 machine: Node 22.12, MongoDB 8.3.
 
 | Check | Command | Passed | Failed | Skipped |
 |---|---|---|---|---|
-| Server: rules, API, security, outage, on a real replica set | `npm test -w server` | 82 | 0 | 0 |
+| Server: rules, API, security, outage, on a real replica set | `npm test -w server` | 91 | 0 | 0 |
 | Interface units | `npm test -w web` | 12 | 0 | 0 |
 | Browser journeys, layout, accessibility | `npm run test:e2e` | 39 | 0 | 0 |
 | Lint | `npm run lint` | clean | | |
@@ -33,10 +33,22 @@ transition, ran out of time on a busy computer, or expected the position to surv
 
 The test suites were run in the working folder, not repeated in the clone.
 
+## Vercel, checked locally
+
+| Check | Result |
+|---|---|
+| Vercel's install and build commands on a clean copy | Pass |
+| The API function with only the files it would ship with (843 files, 7.5 MB): starts, recovers from a bad setting, three first requests at once on an empty database, sign-up, secure cookie | Pass |
+| Several copies on one database share sign-in limits and live updates | Pass |
+| Pages get the same security headers as the server sends | Pass |
+
+Vercel's own `vercel build` could not run here, because it needs a Windows permission for linked files. The real build on Vercel is still to be seen.
+The drill above was run before this change, on the version with one open connection per page.
+
 ## What the tests cover
 
 - **Booking:** seats held for the whole visit, last seats, last portion, repeated submission, outdated totals, holidays, closing time.
-- **Contact:** messages both ways, live updates without reloading, a new time asked for, agreed, refused, and refused when seats are gone.
+- **Contact:** messages both ways, updates without reloading, a new time asked for, agreed, refused, and refused when seats are gone.
 - **Restaurants:** sign up, email to the admin, correct, accept, decline with a reason, send again, suspend, hide in an emergency.
 - **Access:** no self-made admins; guests see only their bookings; owners only their restaurants; blocked accounts stop at once.
 - **Attacks:** cross-site writes, operator injection, unknown fields, oversized bodies, false image files, repeated sign-in attempts.
@@ -54,14 +66,14 @@ under 25 ms. It is not a load test and does not predict a hosted service.
 - Load or many simultaneous users beyond the race tests.
 - Safari, Firefox and physical phones. Phone layouts were checked by size in Chrome.
 - A screen reader used by a person. Automated accessibility checks find only some problems.
-- Any hosted environment, MongoDB Atlas or a real HTTPS proxy. macOS and Linux.
+- Any hosted environment, including Vercel itself, MongoDB Atlas or a real HTTPS proxy. macOS and Linux.
 - An independent security review.
 
 ## Known limitations
 
 - The advance is simulated. There is no SMS or password recovery, and email addresses are not verified.
 - Seats are counted for the whole restaurant. There are no numbered tables, so a party of six may be offered seats that are spread out.
-- Rate limits and live updates live in one process. See [ARCHITECTURE.md](ARCHITECTURE.md).
+- A message takes up to about 3 seconds to appear on the other side, and up to 6 when no conversation is open.
 - Notices reach people only while the app is open, apart from the emails about sign-up.
 - A booking nobody finishes stays current after its arrival time until the restaurant closes it.
 - Taps are ignored for about a third of a second while one page turns into the next.

@@ -13,7 +13,7 @@ The original is intact on `main` at `ad56f8d`. This work is on `rebuild/v2`. Fin
 | Admin creates each kitchen | Restaurants sign up; the admin is emailed and accepts, corrects or declines |
 | "Pause orders" | Holidays, plus one **Visible to customers** switch that hides the restaurant at once and offers to message booked guests |
 | Resetting the demo erased everything | It stops when there are accounts that are not part of the demo |
-| Status by reloading or polling | Live updates in every open window |
+| Status by reloading | Changes appear by themselves within seconds in every open window |
 | No photos | 56 openly licensed food photos with credits; owners can upload their own |
 | Plain green interface | New design: kokum and turmeric, a drawing of guest and kitchen meeting at the table, photo transitions, bottom navigation on phones |
 

@@ -5,6 +5,7 @@ import type { Logger } from 'pino';
 import type { Config } from '../config.ts';
 import type { Database, EmailDoc } from '../db/collections.ts';
 import { conflict, notFound } from '../errors.ts';
+import { noBackground, type Background } from '../services/live.ts';
 
 const PAGE_SIZE = 30;
 export type Deliver = (mail: { to: string; subject: string; text: string }) => Promise<unknown>;
@@ -19,16 +20,26 @@ export function smtpDelivery({ SMTP_URL, MAIL_FROM }: Pick<Config, 'SMTP_URL' | 
 /** Demo accounts use reserved addresses that no mail server can reach. */
 const isReserved = (address: string) => /[@.](example|test|invalid|localhost)$|@example\.(com|net|org)$/i.test(address);
 
+/** A delivery that never reported back was cut off, for example by a restart. */
+const CUT_OFF_MS = 10 * 60_000;
+const cutOffBefore = () => new Date(Date.now() - CUT_OFF_MS);
+
 const toEmail = (d: EmailDoc): Email => ({
   id: d._id.toHexString(),
   at: d.at.toISOString(),
   to: d.to,
   subject: d.subject,
   body: d.body,
-  state: d.state,
+  state: d.state === 'sending' && d.at < cutOffBefore() ? 'failed' : d.state,
 });
 
-export function createMailer({ emails, users }: Database, logger: Logger, deliver: Deliver | null, adminEmail: string) {
+export function createMailer(
+  { emails, users }: Database,
+  logger: Logger,
+  deliver: Deliver | null,
+  adminEmail: string,
+  background: Background = noBackground,
+) {
   async function attempt(email: EmailDoc) {
     if (!deliver) return;
     try {
@@ -48,7 +59,7 @@ export function createMailer({ emails, users }: Database, logger: Logger, delive
     const state = deliver && !isReserved(to) ? 'sending' : 'kept';
     const doc: EmailDoc = { _id: new ObjectId(), at: new Date(), to, subject, body, state };
     await emails.insertOne(doc);
-    if (state === 'sending') void attempt(doc);
+    if (state === 'sending') background(attempt(doc));
   }
 
   return {
@@ -79,7 +90,7 @@ export function createMailer({ emails, users }: Database, logger: Logger, delive
       if (!doc) throw notFound('That email');
       if (isReserved(doc.to)) throw conflict('CONFLICT', 'This is a demo address that cannot receive email.');
       const claimed = await emails.findOneAndUpdate(
-        { _id: id, state: { $in: ['failed', 'kept'] } },
+        { _id: id, $or: [{ state: { $in: ['failed', 'kept'] } }, { state: 'sending', at: { $lt: cutOffBefore() } }] },
         { $set: { state: 'sending' } },
         { returnDocument: 'after' },
       );

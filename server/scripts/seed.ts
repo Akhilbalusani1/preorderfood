@@ -14,7 +14,7 @@ import { simulatedDeposits } from '../src/payments/deposit.ts';
 import { createMailer } from '../src/mail/mailer.ts';
 import { createAuthService, hashPassword } from '../src/services/auth.ts';
 import { createBookingService } from '../src/services/bookings.ts';
-import { createLiveHub } from '../src/services/live.ts';
+import { createLiveFeed } from '../src/services/live.ts';
 import { createRestaurantService } from '../src/services/restaurants.ts';
 import { arrivalDates, arrivalTimes } from '../src/services/slots.ts';
 
@@ -279,7 +279,7 @@ try {
   ];
   console.log(`Added ${u.upsertedCount} accounts, ${r.upsertedCount} restaurants, ${m.upsertedCount} dishes.`);
 
-  const live = createLiveHub();
+  const live = createLiveFeed(database);
   const [customer, owner, , meera, arjun] = users as [UserDoc, UserDoc, UserDoc, UserDoc, UserDoc];
 
   // Sample bookings go through the real service, so they obey every rule.

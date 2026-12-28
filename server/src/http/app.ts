@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { liveQuerySchema } from '@pof/shared';
 import express from 'express';
 import helmet from 'helmet';
 import type { Logger } from 'pino';
@@ -14,10 +15,9 @@ import { createMailer, type Deliver } from '../mail/mailer.ts';
 import { createAuthService } from '../services/auth.ts';
 import { createBrowseService } from '../services/browse.ts';
 import { createBookingService } from '../services/bookings.ts';
-import { createLiveHub, type LiveHub } from '../services/live.ts';
+import { createLiveFeed, noBackground, type Background } from '../services/live.ts';
 import { createRestaurantService } from '../services/restaurants.ts';
-import { liveStream } from './live.ts';
-import { createLimits, createSessionCookie, errorHandler, idParam, requireKnownOrigin, requireUser } from './middleware.ts';
+import { createLimits, createSessionCookie, currentUser, errorHandler, idParam, parse, requireKnownOrigin, requireUser } from './middleware.ts';
 import { authRoutes } from './routes/auth.ts';
 import { adminRoutes, manageRoutes } from './routes/back-office.ts';
 import { bookingRoutes, browseRoutes } from './routes/guest.ts';
@@ -32,7 +32,7 @@ export interface AppOptions {
   deposits?: DepositGateway;
   /** Sends an email. Null keeps emails in the database only. */
   deliver?: Deliver | null;
-  live?: LiveHub;
+  background?: Background;
   limitMultiplier?: number;
 }
 
@@ -44,7 +44,7 @@ export function createApp({
   now = () => new Date(),
   deposits = simulatedDeposits,
   deliver = null,
-  live = createLiveHub(),
+  background = noBackground,
   limitMultiplier = 1,
 }: AppOptions) {
   const app = express();
@@ -101,9 +101,10 @@ export function createApp({
   });
 
   const cookie = createSessionCookie(production);
-  const limits = createLimits(limitMultiplier);
+  const limits = createLimits(database, background, limitMultiplier);
   const auth = createAuthService(database);
-  const mailer = createMailer(database, logger, deliver, config.ADMIN_EMAIL);
+  const live = createLiveFeed(database, background);
+  const mailer = createMailer(database, logger, deliver, config.ADMIN_EMAIL, background);
   const publicUrl = (config.PUBLIC_URL || config.APP_ORIGINS[0]!).replace(/\/$/, '');
   const restaurants = createRestaurantService(database, auth, mailer, live, publicUrl);
   const bookings = createBookingService(database, deposits, live);
@@ -115,7 +116,10 @@ export function createApp({
     res.set({ 'Content-Type': type, 'Cache-Control': 'public, max-age=31536000, immutable' }).send(data);
   });
   api.use(limits.everything, requireKnownOrigin(config.APP_ORIGINS), express.json({ limit: '32kb' }));
-  api.get('/live', requireUser(auth, cookie), liveStream(live, auth, cookie));
+  api.get('/live', requireUser(auth, cookie), async (req, res) => {
+    const { after } = parse(liveQuerySchema, req.query);
+    res.json({ data: await live.since(currentUser(req), after === undefined ? undefined : new Date(after)) });
+  });
   api.use('/auth', authRoutes(auth, restaurants, cookie, limits));
   api.use('/restaurants', browseRoutes(createBrowseService(database), now));
   api.use('/bookings', bookingRoutes(bookings, auth, cookie, limits, now));

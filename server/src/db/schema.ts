@@ -1,5 +1,7 @@
 import { BOOKING_STATUSES, RESTAURANT_STATUSES } from '@pof/shared';
+import { createHash } from 'node:crypto';
 import type { Document, IndexDescription } from 'mongodb';
+import { KEEP_EVENTS_SECONDS } from '../services/live.ts';
 import type { Database } from './collections.ts';
 
 const str = { bsonType: 'string' };
@@ -153,17 +155,47 @@ const schemas: Record<string, { validator: Document; indexes: IndexDescription[]
     validator: object({ _id: id, at: date, actorId: id, actor: str, restaurantId: { oneOf: [{ bsonType: 'null' }, id] }, action: str, detail: str }),
     indexes: [{ key: { at: -1 } }],
   },
+  live_events: {
+    validator: object({
+      _id: id,
+      at: date,
+      user: { oneOf: [{ bsonType: 'null' }, id] },
+      restaurant: { oneOf: [{ bsonType: 'null' }, id] },
+      admins: bool,
+      event: { bsonType: 'object' },
+    }),
+    indexes: [{ key: { at: 1 }, expireAfterSeconds: KEEP_EVENTS_SECONDS }],
+  },
+  rate_limits: {
+    validator: object({ _id: str, hits: int, resetAt: date }),
+    indexes: [{ key: { resetAt: 1 }, expireAfterSeconds: 0 }],
+  },
 };
+const fingerprint = createHash('sha256').update(JSON.stringify(schemas)).digest('hex');
 
-/** Creates missing collections and indexes and refreshes validators. Safe to run on every start. */
+/**
+ * Creates missing collections and indexes and refreshes validators. Safe to run on every start, also by several
+ * copies at once. Does nothing when the database already has this version, because some hosts start very often.
+ */
 export async function ensureSchema({ db }: Database): Promise<void> {
+  const versions = db.collection<{ _id: string; fingerprint: string }>('schema_versions');
+  if ((await versions.findOne({ _id: 'current' }))?.fingerprint === fingerprint) return;
   const existing = new Set((await db.listCollections({}, { nameOnly: true }).toArray()).map((c) => c.name));
   await Promise.all(
     Object.entries(schemas).map(async ([name, { validator, indexes }]) => {
       const options = { validator: { $jsonSchema: validator }, validationLevel: 'strict', validationAction: 'error' } as const;
-      if (existing.has(name)) await db.command({ collMod: name, ...options });
-      else await db.createCollection(name, options);
+      const created =
+        !existing.has(name) &&
+        (await db.createCollection(name, options).then(
+          () => true,
+          (error: { code?: number }) => {
+            if (error.code === 48) return false; // Another copy has just created it.
+            throw error;
+          },
+        ));
+      if (!created) await db.command({ collMod: name, ...options });
       await db.collection(name).createIndexes(indexes);
     }),
   );
+  await versions.updateOne({ _id: 'current' }, { $set: { fingerprint } }, { upsert: true });
 }

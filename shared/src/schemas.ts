@@ -46,6 +46,7 @@ export const browseQuerySchema = z.strictObject({
   page: pageNumber,
 });
 export const slotsQuerySchema = z.strictObject({ date: dateSchema, party: z.coerce.number().int().min(1).max(MAX_PARTY).default(2) });
+export const liveQuerySchema = z.strictObject({ after: z.iso.datetime().optional() });
 export const pageQuerySchema = z.strictObject({ page: pageNumber });
 export const bookingsQuerySchema = z.strictObject({ view: z.enum(['active', 'past']).default('active'), page: pageNumber });
 

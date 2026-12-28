@@ -5,16 +5,22 @@ import type {
   BookingDoc,
   Database,
   EmailDoc,
+  LiveEventDoc,
   MenuItemDoc,
   MessageDoc,
   PhotoDoc,
+  RateLimitDoc,
   RestaurantDoc,
   SeatBlockDoc,
   SessionDoc,
   UserDoc,
 } from './collections.ts';
 
-export async function connectDatabase(config: Pick<Config, 'MONGODB_URI' | 'MONGODB_DB'>): Promise<Database> {
+/** onClient receives the client before it connects, for hosts that manage idle connections themselves. */
+export async function connectDatabase(
+  config: Pick<Config, 'MONGODB_URI' | 'MONGODB_DB'>,
+  onClient: (client: MongoClient) => void = () => {},
+): Promise<Database> {
   const client = new MongoClient(config.MONGODB_URI, {
     appName: 'preorderfood',
     maxPoolSize: 20,
@@ -26,6 +32,7 @@ export async function connectDatabase(config: Pick<Config, 'MONGODB_URI' | 'MONG
     writeConcern: { w: 'majority' },
     ignoreUndefined: true,
   });
+  onClient(client);
   try {
     await client.connect();
     await client.db(config.MONGODB_DB).command({ ping: 1 });
@@ -51,5 +58,7 @@ export function collectionsOf(client: MongoClient, name: string): Database {
     photos: db.collection<PhotoDoc>('photos'),
     emails: db.collection<EmailDoc>('emails'),
     audit: db.collection<AuditDoc>('audit_events'),
+    liveEvents: db.collection<LiveEventDoc>('live_events'),
+    rateLimits: db.collection<RateLimitDoc>('rate_limits'),
   };
 }

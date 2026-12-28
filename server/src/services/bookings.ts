@@ -26,7 +26,7 @@ import { inTransaction } from '../db/transaction.ts';
 import { AppError, conflict, notFound } from '../errors.ts';
 import type { DepositGateway } from '../payments/deposit.ts';
 import { recordActivity } from './audit.ts';
-import type { LiveHub } from './live.ts';
+import type { LiveFeedService } from './live.ts';
 import { createSeatBook } from './seats.ts';
 import { isOffered, isOpenToGuests, istText } from './slots.ts';
 
@@ -87,7 +87,7 @@ const NEWS: Partial<Record<BookingStatus, (name: string) => string>> = {
   no_show: (name) => `${name} marked your booking as missed`,
 };
 
-export function createBookingService(database: Database, deposits: DepositGateway, live: LiveHub) {
+export function createBookingService(database: Database, deposits: DepositGateway, live: LiveFeedService) {
   const { client, bookings, restaurants, menuItems, messages } = database;
   const seatBook = createSeatBook(database);
 
@@ -446,7 +446,9 @@ export function createBookingService(database: Database, deposits: DepositGatewa
         .find({ restaurantId, status: { $in: [...ACTIVE_STATUSES] } })
         .limit(500)
         .toArray();
-      for (const doc of docs) await sendMessage(doc, 'restaurant', doc.restaurant.name, text, now);
+      // In groups: one by one is slow with many bookings, and all at once would crowd out other requests.
+      for (let i = 0; i < docs.length; i += 10)
+        await Promise.all(docs.slice(i, i + 10).map((doc) => sendMessage(doc, 'restaurant', doc.restaurant.name, text, now)));
       return docs.length;
     },
   };

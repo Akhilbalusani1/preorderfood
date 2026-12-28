@@ -1,8 +1,9 @@
-import type { LiveEvent } from '@pof/shared';
-import http from 'node:http';
-import type { AddressInfo } from 'node:net';
+import type { LiveEvent, LiveFeed } from '@pof/shared';
+import { pino } from 'pino';
+import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createWorld, istTime, joinInput, PASSWORD, type World } from './helpers.ts';
+import { createApp } from '../src/http/app.ts';
+import { createWorld, istTime, joinInput, ORIGIN, PASSWORD, type World } from './helpers.ts';
 
 let w: World;
 const delivered: { to: string; subject: string; text: string }[] = [];
@@ -201,37 +202,44 @@ describe('photos', () => {
 });
 
 describe('live updates', () => {
-  it('reach the people concerned and nobody else', async () => {
-    const server = http.createServer(w.app).listen(0);
-    const port = (server.address() as AddressInfo).port;
+  it('reach the people concerned and nobody else, whichever copy of the server they use', async () => {
+    // A second copy of the app on the same database, as a host may start at any time.
+    const other = createApp({
+      config: w.config,
+      database: w.database,
+      logger: pino({ level: 'silent' }),
+      now: () => w.clock.now,
+      limitMultiplier: 1000,
+    });
     const r = await w.restaurant();
-    const [guest, stranger] = [await w.signUp(), await w.signUp()];
-    const owner = await w.signUp('restaurant', [r._id]);
-    const open: http.ClientRequest[] = [];
+    const [guest, stranger, owner] = [await w.signUp(), await w.signUp(), await w.signUp('restaurant', [r._id])];
     const listen = async (email: string) => {
-      const res = await w.agent().post('/api/v1/auth/login').send({ email, password: PASSWORD });
-      const events: LiveEvent[] = [];
-      await new Promise<void>((resolve, reject) => {
-        const req = http.get({ port, path: '/api/v1/live', headers: { cookie: res.headers['set-cookie']![0]!.split(';')[0]! } }, (stream) => {
-          expect(stream.headers['content-type']).toBe('text/event-stream');
-          stream.on('data', (chunk: Buffer) => {
-            for (const line of chunk.toString().split('\n')) if (line.startsWith('data: ')) events.push(JSON.parse(line.slice(6)));
-          });
-          resolve();
-        });
-        req.on('error', reject);
-        open.push(req);
-      });
-      return events;
+      const http = request.agent(other);
+      http.set('Origin', ORIGIN);
+      await http.post('/api/v1/auth/login').send({ email, password: PASSWORD });
+      let cursor = (await http.get('/api/v1/live')).body.data.cursor as string;
+      const heard = new Map<string, LiveEvent>();
+      return async () => {
+        const feed = (await http.get('/api/v1/live').query({ after: cursor })).body.data as LiveFeed;
+        cursor = feed.cursor;
+        for (const event of feed.events) heard.set(event.id, event);
+        return [...heard.values()];
+      };
     };
     const [toGuest, toStranger, toOwner] = [await listen(guest.email), await listen(stranger.email), await listen(owner.email)];
     const booking = await w.booked(guest.http, r, [[await w.item(r), 1]], { arrivalAt: istTime('14:00') });
     await owner.http.post(w.manage(r, `/bookings/${booking.id}/status`)).send({ to: 'confirmed' });
-    await expect.poll(() => toGuest.at(-1)?.title).toBe(`${r.name} confirmed your table`);
-    expect(toOwner[0]).toMatchObject({ kind: 'booking', what: 'new', title: expect.stringContaining('2 guests') });
-    expect(toStranger).toEqual([]);
+    await expect.poll(async () => (await toGuest()).at(-1)?.title).toBe(`${r.name} confirmed your table`);
+    expect((await toOwner())[0]).toMatchObject({ kind: 'booking', what: 'new', title: expect.stringContaining('2 guests') });
+    expect(await toStranger()).toEqual([]);
     expect((await w.agent().get('/api/v1/live')).status).toBe(401);
-    for (const req of open) req.on('error', () => {}).destroy();
-    await new Promise((resolve) => server.close(resolve));
+  });
+
+  it('tells a page that was away too long to reload everything', async () => {
+    const { http } = await w.signUp();
+    const asked = (after: Date) => http.get('/api/v1/live').query({ after: after.toISOString() });
+    expect((await asked(new Date(Date.now() - 60_000))).body.data.missed).toBe(false);
+    expect((await asked(new Date(Date.now() - 3 * 3_600_000))).body.data.missed).toBe(true);
+    expect((await http.get('/api/v1/live').query({ after: 'yesterday' })).status).toBe(422);
   });
 });
