@@ -1,7 +1,8 @@
 # Deployment plan: Vercel and MongoDB Atlas
 
-**Status: prepared and tested locally, not carried out.** Nothing has been pushed or published. That starts only when the owner replies
-**PROCEED TO DEPLOY**.
+**Status: live since 28 December 2026** at https://preorderfood-phi.vercel.app, after the owner replied **PROCEED TO DEPLOY**.
+Checked there: database connection, refusals while signed out or from another website, security headers, sign-up, sign-in and the admin pages.
+Still to check there: a restaurant sign-up and approval, one booking with chat, a cancellation and a photo upload.
 
 ## Shape
 
@@ -29,11 +30,12 @@ so another host remains possible.
 ## Steps
 
 1. Push `rebuild/v2`. `main` is not changed.
-2. Create a new Vercel project from the repository, production branch `rebuild/v2`. Do not touch other projects.
+2. Create a new Vercel project from the repository. Do not touch other projects. Vercel treats `main` as the production branch, so until
+   `rebuild/v2` is merged, start each production deployment by hand from `rebuild/v2`.
 3. Enter the settings, deploy, and wait for `/api/health/ready` to answer 200. Collections and indexes are created by themselves.
 4. Check: secure cookie, sign-up of a restaurant and its email, approval, one booking from request to finished with chat between two browsers,
    a photo upload, one cancellation, a second address refused, and the function logs.
-5. Merge to `main` and make it the production branch only after that passes.
+5. Merge to `main` only after that passes. From then on, each push to `main` publishes.
 
 Do not run the demo seed on the live database: it creates an admin with a known email address.
 

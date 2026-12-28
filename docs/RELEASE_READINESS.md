@@ -10,7 +10,7 @@ Measured on 28 December 2026 on one Windows 11 machine: Node 22.12, MongoDB 8.3.
 |---|---|---|---|---|
 | Server: rules, API, security, outage, on a real replica set | `npm test -w server` | 91 | 0 | 0 |
 | Interface units | `npm test -w web` | 12 | 0 | 0 |
-| Browser journeys, layout, accessibility | `npm run test:e2e` | 39 | 0 | 0 |
+| Browser journeys, layout, accessibility | `npm run test:e2e` | 40 | 0 | 0 |
 | Lint | `npm run lint` | clean | | |
 | Types, all workspaces | `npm run typecheck` | clean | | |
 | Production build | `npm run build` | succeeds; about 508 kB script, 166 kB compressed, and 4 MB of photos loaded as needed | | |
@@ -42,7 +42,7 @@ The test suites were run in the working folder, not repeated in the clone.
 | Several copies on one database share sign-in limits and live updates | Pass |
 | Pages get the same security headers as the server sends | Pass |
 
-Vercel's own `vercel build` could not run here, because it needs a Windows permission for linked files. The real build on Vercel is still to be seen.
+Vercel's own `vercel build` could not run here, because it needs a Windows permission for linked files. The real build on Vercel succeeded.
 The drill above was run before this change, on the version with one open connection per page.
 
 ## What the tests cover
@@ -66,7 +66,7 @@ under 25 ms. It is not a load test and does not predict a hosted service.
 - Load or many simultaneous users beyond the race tests.
 - Safari, Firefox and physical phones. Phone layouts were checked by size in Chrome.
 - A screen reader used by a person. Automated accessibility checks find only some problems.
-- Any hosted environment, including Vercel itself, MongoDB Atlas or a real HTTPS proxy. macOS and Linux.
+- On the live site: approval, booking, chat, cancellation and photo upload. macOS and Linux as development machines.
 - An independent security review.
 
 ## Known limitations

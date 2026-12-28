@@ -231,3 +231,16 @@ test('owners see only their own restaurants, and guests none', async ({ page, br
     await expect(heading(guest, 'Not available')).toBeVisible();
   }
 });
+
+test('regression: the current admin tab is marked and readable, also at the short address', async ({ page }) => {
+  await signIn(page, 'admin');
+  for (const [path, name] of [
+    ['/admin', 'Requests'],
+    ['/admin/accounts', 'Accounts'],
+  ] as const) {
+    await page.goto(path);
+    const current = page.getByRole('navigation', { name: 'Admin' }).locator('[aria-current="page"]');
+    await expect(current).toHaveText(new RegExp(`^${name}`));
+    await expect(current.locator('span').first()).toHaveCSS('color', 'rgb(255, 255, 255)');
+  }
+});

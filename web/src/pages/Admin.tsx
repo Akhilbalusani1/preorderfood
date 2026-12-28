@@ -2,7 +2,7 @@ import type { RestaurantStatus } from '@pof/shared';
 import { RESTAURANT_STATUSES } from '@pof/shared';
 import { AnimatePresence, motion } from 'motion/react';
 import { useState, type ReactNode } from 'react';
-import { Link, NavLink, useParams } from 'react-router';
+import { Link, useParams } from 'react-router';
 import {
   useAccounts,
   useActivity,
@@ -406,7 +406,7 @@ function EmailsTab() {
       <p className="notice">
         {data.meta.delivering
           ? 'Emails are being sent. Copies are kept here. Demo addresses cannot receive any.'
-          : 'No mail server is set up, so emails are kept here and not sent. Add SMTP_URL and MAIL_FROM to the .env file to send them.'}
+          : 'No mail server is set up, so emails are kept here and not sent. Add SMTP_URL and MAIL_FROM to the server settings to send them.'}
       </p>
       {resend.error && <Problem error={resend.error} />}
       {data.data.length === 0 && <Empty title="No emails yet." />}
@@ -498,11 +498,11 @@ export default function Admin() {
       )}
       <nav className="tabs" aria-label="Admin">
         {TABS.map(([name, label]) => (
-          <NavLink key={name} to={`/admin/${name}`} aria-current={name === key ? 'page' : undefined}>
+          <Link key={name} to={`/admin/${name}`} aria-current={name === key ? 'page' : undefined}>
             <span>{label}</span>
             {name === 'requests' && !!overview?.pending && <span className="badge">{overview.pending}</span>}
             {name === key && <Marker id="admin-tab" />}
-          </NavLink>
+          </Link>
         ))}
       </nav>
       <motion.div key={key} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
