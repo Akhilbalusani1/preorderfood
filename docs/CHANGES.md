@@ -2,6 +2,22 @@
 
 The original is intact on `main` at `ad56f8d`. This work is on `rebuild/v2`. Finding numbers refer to [AUDIT.md](AUDIT.md).
 
+## Second round: from takeaway to dine-in
+
+| Before | Now |
+|---|---|
+| Order ahead and collect | One booking holds a table and orders the food for your arrival time |
+| Places per quarter-hour | Real seats, held for 90 minutes for the whole party |
+| No contact | Chat and phone in every booking, with quick replies |
+| Fixed pickup time | "Running late" asks for a new time, which the restaurant agrees to or not |
+| Admin creates each kitchen | Restaurants sign up; the admin is emailed and accepts, corrects or declines |
+| "Pause orders" | Holidays, plus one **Visible to customers** switch that hides the restaurant at once and offers to message booked guests |
+| Status by reloading or polling | Live updates in every open window |
+| No photos | 56 openly licensed food photos with credits; owners can upload their own |
+| Plain green interface | New design: kokum and turmeric, a drawing of guest and kitchen meeting at the table, photo transitions, bottom navigation on phones |
+
+The first-round tables below describe the step from the original code. Where they say kitchen, order and staff, read restaurant, booking and owner.
+
 ## Removed
 
 | Removed | Reason |
@@ -32,8 +48,8 @@ The original is intact on `main` at `ad56f8d`. This work is on `rebuild/v2`. Fin
 - Kitchen orders desk, menu management, settings; admin kitchens, staff and activity log.
 - Order tracking and history, profile, password change.
 - One-command local MongoDB, repeatable demo data, health endpoints.
-- 86 automated tests. The original had none.
+- Automated tests. The original had none.
 
 ## Kept
 
-The idea: one kitchen per order, a chosen arrival time and a 30% advance.
+The idea: one restaurant per booking, a chosen arrival time and a 30% advance.

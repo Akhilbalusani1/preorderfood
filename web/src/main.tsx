@@ -1,6 +1,7 @@
-import '@fontsource-variable/archivo/standard.css';
+import '@fontsource-variable/anek-latin/standard.css';
 import './styles.css';
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MotionConfig } from 'motion/react';
 import { lazy, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, Link, RouterProvider } from 'react-router';
@@ -8,12 +9,14 @@ import { ApiError, isCode } from './api/client.ts';
 import { Layout, Only } from './components/Layout.tsx';
 import { Empty, PageTitle } from './components/ui.tsx';
 import { Account, SignIn } from './pages/Account.tsx';
-import Checkout from './pages/Checkout.tsx';
+import Book from './pages/Book.tsx';
+import { BookingList, BookingPage } from './pages/Bookings.tsx';
 import Home from './pages/Home.tsx';
-import Kitchen from './pages/Kitchen.tsx';
-import { OrderList, OrderPage } from './pages/Orders.tsx';
+import Restaurant from './pages/Restaurant.tsx';
 
-const Desk = lazy(() => import('./pages/Desk.tsx'));
+const Manage = lazy(() => import('./pages/Manage.tsx'));
+const Join = lazy(() => import('./pages/Join.tsx'));
+const Credits = lazy(() => import('./pages/Credits.tsx'));
 const Admin = lazy(() => import('./pages/Admin.tsx'));
 
 // When a session ends mid-visit, forget the account; protected pages then ask for sign-in and return.
@@ -40,7 +43,7 @@ const Missing = () => (
     <PageTitle title="Page not found" />
     <Empty title="That address does not lead anywhere.">
       <Link className="button" to="/">
-        See the kitchens
+        See the restaurants
       </Link>
     </Empty>
   </>
@@ -62,39 +65,41 @@ const router = createBrowserRouter([
     errorElement: <Crash />,
     children: [
       { path: '/', element: <Home /> },
-      { path: '/k/:slug', element: <Kitchen /> },
-      { path: '/checkout', element: <Checkout /> },
+      { path: '/r/:slug', element: <Restaurant /> },
+      { path: '/book', element: <Book /> },
       { path: '/sign-in', element: <SignIn mode="sign-in" /> },
+      { path: '/join', element: <Join /> },
+      { path: '/credits', element: <Credits /> },
       { path: '/register', element: <SignIn mode="register" /> },
       {
-        path: '/orders',
+        path: '/bookings',
         element: (
-          <Only roles={['customer', 'staff', 'admin']}>
-            <OrderList />
+          <Only roles={['customer', 'restaurant', 'admin']}>
+            <BookingList />
           </Only>
         ),
       },
       {
-        path: '/orders/:id',
+        path: '/bookings/:id',
         element: (
-          <Only roles={['customer', 'staff', 'admin']}>
-            <OrderPage />
+          <Only roles={['customer', 'restaurant', 'admin']}>
+            <BookingPage />
           </Only>
         ),
       },
       {
         path: '/account',
         element: (
-          <Only roles={['customer', 'staff', 'admin']}>
+          <Only roles={['customer', 'restaurant', 'admin']}>
             <Account />
           </Only>
         ),
       },
       {
-        path: '/kitchen/:rid?/:tab?',
+        path: '/manage/:rid?/:tab?',
         element: (
-          <Only roles={['staff', 'admin']}>
-            <Desk />
+          <Only roles={['restaurant', 'admin']}>
+            <Manage />
           </Only>
         ),
       },
@@ -114,7 +119,9 @@ const router = createBrowserRouter([
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={client}>
-      <RouterProvider router={router} />
+      <MotionConfig reducedMotion="user">
+        <RouterProvider router={router} />
+      </MotionConfig>
     </QueryClientProvider>
   </StrictMode>,
 );

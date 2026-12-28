@@ -64,7 +64,9 @@ export const requireKnownOrigin =
     if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
     if (!req.headers.origin || !origins.includes(req.headers.origin))
       throw new AppError(403, 'BAD_ORIGIN', 'This request did not come from the app.');
-    if (Number(req.headers['content-length'] ?? 0) > 0 && !req.is('application/json')) throw new AppError(400, 'BAD_REQUEST', 'Send JSON.');
+    if (Number(req.headers['content-length'] ?? 0) > 0 && !req.is(['application/json', 'image/jpeg', 'image/png', 'image/webp'])) {
+      throw new AppError(400, 'BAD_REQUEST', 'Send JSON.');
+    }
     next();
   };
 
@@ -96,7 +98,9 @@ export function createLimits(multiplier: number) {
           .slice(0, 254)}`,
     }),
     password: limiter(n(8), 15, { skipSuccessfulRequests: true }),
-    placeOrder: limiter(n(20), 10),
+    book: limiter(n(20), 10),
+    message: limiter(n(30), 1),
+    upload: limiter(n(60), 10),
   };
 }
 export type Limits = ReturnType<typeof createLimits>;
@@ -114,6 +118,8 @@ function toAppError(error: unknown): AppError {
   const type = (error as { type?: string } | null)?.type;
   if (type === 'entity.too.large') return new AppError(413, 'BAD_REQUEST', 'That request is too large.');
   if (type?.startsWith('entity.') || type?.startsWith('encoding.')) return new AppError(400, 'BAD_REQUEST', 'The request could not be read.');
+  // Raised by the static file handler for a missing photo or script.
+  if ((error as { status?: number } | null)?.status === 404) return new AppError(404, 'NOT_FOUND', 'There is nothing at this address.');
   if (error instanceof URIError) return new AppError(400, 'BAD_REQUEST', 'That link is not valid.');
   return new AppError(500, 'INTERNAL', 'Something went wrong on our side. Try again in a moment.');
 }

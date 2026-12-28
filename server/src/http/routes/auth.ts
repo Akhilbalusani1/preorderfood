@@ -1,14 +1,21 @@
-import { loginSchema, passwordChangeSchema, profileSchema, registerSchema } from '@pof/shared';
+import { joinSchema, loginSchema, passwordChangeSchema, profileSchema, registerSchema } from '@pof/shared';
 import { Router } from 'express';
 import { toMe, type AuthService } from '../../services/auth.ts';
+import type { RestaurantService } from '../../services/restaurants.ts';
 import { currentUser, parse, requireUser, type Limits, type SessionCookie } from '../middleware.ts';
 
-export function authRoutes(auth: AuthService, cookie: SessionCookie, limits: Limits) {
+export function authRoutes(auth: AuthService, restaurants: RestaurantService, cookie: SessionCookie, limits: Limits) {
   const router = Router();
   const member = requireUser(auth, cookie);
 
   router.post('/register', limits.register, async (req, res) => {
     const { user, session } = await auth.register(parse(registerSchema, req.body));
+    cookie.write(res, session.token, session.expiresAt);
+    res.status(201).json({ data: toMe(user) });
+  });
+  /** A restaurant owner's sign-up: the account and its restaurant, which then waits for an admin. */
+  router.post('/join', limits.register, async (req, res) => {
+    const { user, session } = await restaurants.join(parse(joinSchema, req.body));
     cookie.write(res, session.token, session.expiresAt);
     res.status(201).json({ data: toMe(user) });
   });

@@ -1,4 +1,4 @@
-import { MAX_LINES, MAX_QUANTITY, type Diet, type MenuItem } from '@pof/shared';
+import { MAX_LINES, MAX_PARTY, MAX_QUANTITY, type Diet, type MenuItem } from '@pof/shared';
 import { useSyncExternalStore } from 'react';
 
 export interface CartLine {
@@ -6,33 +6,38 @@ export interface CartLine {
   name: string;
   price: number;
   diet: Diet;
+  photo: string;
   quantity: number;
 }
+type Place = { id: string; slug: string; name: string };
+/** One visit being planned: where, when, for how many, and what to eat. */
 export interface Cart {
-  restaurant: { id: string; slug: string; name: string } | null;
+  restaurant: Place | null;
+  party: number;
+  /** Empty until a time is chosen. */
+  arrivalAt: string;
   lines: CartLine[];
 }
 
-const KEY = 'pof.ticket.v1';
-export const EMPTY: Cart = { restaurant: null, lines: [] };
+const KEY = 'pof.visit.v1';
+export const EMPTY: Cart = { restaurant: null, party: 2, arrivalAt: '', lines: [] };
 
 export const countOf = (cart: Cart) => cart.lines.reduce((sum, line) => sum + line.quantity, 0);
 export const subtotalOf = (cart: Cart) => cart.lines.reduce((sum, line) => sum + line.price * line.quantity, 0);
 
-/** Pure so the rules can be tested: one kitchen per ticket, bounded quantities, empty tickets forget their kitchen. */
-export function withQuantity(
-  cart: Cart,
-  restaurant: NonNullable<Cart['restaurant']>,
-  item: Pick<MenuItem, 'id' | 'name' | 'price' | 'diet'>,
-  quantity: number,
-): Cart {
-  const base = cart.restaurant?.id === restaurant.id ? cart.lines : [];
+/** The plan for this restaurant. Moving to another one keeps only the number of people. */
+export const cartFor = (cart: Cart, { id, slug, name }: Place): Cart =>
+  cart.restaurant?.id === id ? cart : { restaurant: { id, slug, name }, party: cart.party, arrivalAt: '', lines: [] };
+
+export const withVisit = (cart: Cart, visit: Partial<Pick<Cart, 'party' | 'arrivalAt'>>): Cart => ({ ...cart, ...visit });
+
+export function withQuantity(cart: Cart, item: Pick<MenuItem, 'id' | 'name' | 'price' | 'diet' | 'photo'>, quantity: number): Cart {
   const wanted = Math.min(Math.max(Math.trunc(quantity), 0), MAX_QUANTITY);
-  const line: CartLine = { itemId: item.id, name: item.name, price: item.price, diet: item.diet, quantity: wanted };
-  const exists = base.some((l) => l.itemId === item.id);
-  if (!exists && base.length >= MAX_LINES) return cart;
-  const lines = (exists ? base.map((l) => (l.itemId === item.id ? line : l)) : [...base, line]).filter((l) => l.quantity > 0);
-  return lines.length ? { restaurant: { id: restaurant.id, slug: restaurant.slug, name: restaurant.name }, lines } : EMPTY;
+  const line: CartLine = { itemId: item.id, name: item.name, price: item.price, diet: item.diet, photo: item.photo, quantity: wanted };
+  const exists = cart.lines.some((l) => l.itemId === item.id);
+  if (!exists && cart.lines.length >= MAX_LINES) return cart;
+  const lines = (exists ? cart.lines.map((l) => (l.itemId === item.id ? line : l)) : [...cart.lines, line]).filter((l) => l.quantity > 0);
+  return { ...cart, lines };
 }
 
 /** Brings stored names and prices up to date and drops anything no longer on sale. */
@@ -41,10 +46,10 @@ export function reconcile(cart: Cart, menu: MenuItem[]): Cart {
   const lines = cart.lines.flatMap((line) => {
     const item = byId.get(line.itemId);
     if (!item?.available || item.stock === 0) return [];
-    return [{ ...line, name: item.name, price: item.price, quantity: item.stock === null ? line.quantity : Math.min(line.quantity, item.stock) }];
+    const { name, price, photo } = item;
+    return [{ ...line, name, price, photo, quantity: item.stock === null ? line.quantity : Math.min(line.quantity, item.stock) }];
   });
-  if (JSON.stringify(lines) === JSON.stringify(cart.lines)) return cart;
-  return lines.length ? { ...cart, lines } : EMPTY;
+  return JSON.stringify(lines) === JSON.stringify(cart.lines) ? cart : { ...cart, lines };
 }
 
 export function parseCart(raw: string | null): Cart {
@@ -53,17 +58,24 @@ export function parseCart(raw: string | null): Cart {
     const valid =
       typeof value.restaurant?.id === 'string' &&
       typeof value.restaurant.slug === 'string' &&
+      typeof value.restaurant.name === 'string' &&
+      Number.isInteger(value.party) &&
+      value.party >= 1 &&
+      value.party <= MAX_PARTY &&
+      typeof value.arrivalAt === 'string' &&
+      (value.arrivalAt === '' || !Number.isNaN(Date.parse(value.arrivalAt))) &&
       Array.isArray(value.lines) &&
       value.lines.every(
         (l) =>
           typeof l.itemId === 'string' &&
           typeof l.name === 'string' &&
+          typeof l.photo === 'string' &&
           Number.isInteger(l.price) &&
           Number.isInteger(l.quantity) &&
           l.quantity > 0 &&
           l.quantity <= MAX_QUANTITY,
       );
-    return valid && value.lines.length > 0 ? value : EMPTY;
+    return valid ? value : EMPTY;
   } catch {
     return EMPTY;
   }
@@ -76,10 +88,10 @@ const read = () => (current ??= parseCart(localStorage.getItem(KEY)));
 export function setCart(next: Cart) {
   current = next;
   try {
-    if (next.lines.length) localStorage.setItem(KEY, JSON.stringify(next));
+    if (next.restaurant) localStorage.setItem(KEY, JSON.stringify(next));
     else localStorage.removeItem(KEY);
   } catch {
-    // Storage can be full or blocked; the ticket still works until the page is closed.
+    // Storage can be full or blocked; the plan still works until the page is closed.
   }
   listeners.forEach((notify) => notify());
 }

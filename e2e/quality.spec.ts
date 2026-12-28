@@ -1,9 +1,27 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { fillTicket, heading, pickTime, signIn, watchConsole } from './support.ts';
+import { heading, openDashboard, pickTime, plan, read, signIn, watchConsole } from './support.ts';
 
 const WIDTHS = [360, 768, 1280, 1920];
+const TAGS = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa', 'best-practice'];
 
+/** Mid-fade colours are not the real colours, so checks wait for entrances to finish. */
+const settled = (page: Page) =>
+  page.waitForFunction(
+    () =>
+      document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getComputedTiming().iterations === Infinity) &&
+      [...document.querySelectorAll('main *, dialog *')].every(
+        (el) => !(el as HTMLElement).style?.opacity || (el as HTMLElement).style.opacity === '1',
+      ),
+  );
+async function audit(page: Page, where: string) {
+  await settled(page);
+  const { violations } = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+  expect(
+    violations.map((v) => `${v.id}: ${v.nodes.map((n) => `${n.target.join(' ')} ${n.any[0]?.message ?? ''}`).join(' | ')}`),
+    where,
+  ).toEqual([]);
+}
 async function inspect(page: Page, path: string, ready: () => Promise<void>) {
   await page.goto(path);
   await ready();
@@ -12,66 +30,85 @@ async function inspect(page: Page, path: string, ready: () => Promise<void>) {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, `${path} overflows sideways at ${width}px`).toBeLessThanOrEqual(0);
   }
+  // Scrolled through once, so everything that appears on the way has appeared.
+  await page.evaluate(async () => {
+    for (let y = 0; y < document.body.scrollHeight; y += 500) {
+      scrollTo({ top: y, behavior: 'instant' });
+      await new Promise((done) => setTimeout(done, 60));
+    }
+    scrollTo({ top: 0, behavior: 'instant' });
+  });
   for (const width of [360, 1280]) {
     await page.setViewportSize({ width, height: 800 });
-    const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa', 'best-practice']).analyze();
-    expect(
-      violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`),
-      `${path} at ${width}px`,
-    ).toEqual([]);
+    await audit(page, `${path} at ${width}px`);
   }
 }
 
-test('visitor pages fit every width and pass accessibility checks', async ({ page }) => {
-  const noProblems = watchConsole(page);
-  await inspect(page, '/', () => expect(page.locator('.board-row').first()).toBeVisible());
-  await inspect(page, '/k/udaya-tiffin-room', () => expect(page.locator('.item').first()).toBeVisible());
-  await page.getByRole('button', { name: /^Add / }).first().click();
-  await inspect(page, '/checkout', () => expect(page.locator('.bill')).toBeVisible());
-  await inspect(page, '/register', () => expect(page.getByLabel('Password')).toBeVisible());
-  await inspect(page, '/nowhere', () => expect(heading(page, 'Page not found')).toBeVisible());
-  noProblems();
-});
+type Who = 'customer' | 'owner' | 'admin' | null;
+/** Path, and something that shows its content has arrived. One test each, so they spread over the workers. */
+const PAGES: [Who, string, string][] = [
+  [null, '/', '.card'],
+  [null, '/r/udaya-tiffin-room', '.dish'],
+  [null, '/register', 'form'],
+  [null, '/join', '.join form'],
+  [null, '/credits', '.credits li'],
+  [null, '/nowhere', '.empty'],
+  ['customer', '/bookings', '.visits a'],
+  ['customer', '/account', 'form'],
+  ['owner', '/manage/:rid/bookings', '.slip'],
+  ['owner', '/manage/:rid/menu', '.item-manage'],
+  ['owner', '/manage/:rid/timings', '.hours'],
+  ['owner', '/manage/:rid/details', '.details'],
+  ['owner', '/manage/:rid/history', 'table'],
+  ['admin', '/admin/requests', '.request'],
+  ['admin', '/admin/restaurants', '.row'],
+  ['admin', '/admin/bookings', 'table'],
+  ['admin', '/admin/accounts', 'table'],
+  ['admin', '/admin/emails', '.emails li'],
+  ['admin', '/admin/activity', '.activity li'],
+];
+for (const [who, path, content] of PAGES) {
+  test(`${path} fits every width and passes accessibility checks`, async ({ page }) => {
+    const noProblems = watchConsole(page);
+    if (who) await signIn(page, who);
+    const rid = path.includes(':rid') ? (await read<{ id: string }[]>(page, '/manage'))[0]!.id : '';
+    await inspect(page, path.replace(':rid', rid), () => expect(page.locator(content).first()).toBeVisible());
+    noProblems();
+  });
+}
 
-test('customer pages fit every width and pass accessibility checks', async ({ page }) => {
+test('reviewing a booking fits every width and passes accessibility checks', async ({ page }) => {
   await signIn(page, 'customer');
-  await inspect(page, '/orders', () => expect(page.locator('.board-row').first()).toBeVisible());
-  const href = await page.locator('.board-row').first().getAttribute('href');
-  await inspect(page, href!, () => expect(page.locator('.steps')).toBeVisible());
-  await inspect(page, '/account', () => expect(page.getByLabel('Name')).toBeVisible());
+  await plan(page, 'udaya-tiffin-room', 'Filter coffee', 6);
+  await inspect(page, '/book', () => expect(page.locator('.bill')).toBeVisible());
+});
+test('a booking and its dialog fit every width and pass accessibility checks', async ({ page }) => {
+  await signIn(page, 'customer');
+  const [booking] = await read<{ id: string }[]>(page, '/bookings');
+  await inspect(page, `/bookings/${booking!.id}`, () => expect(page.locator('.bubble').first()).toBeVisible());
+  await page.getByRole('button', { name: 'Running late or change time' }).click();
+  await page.getByRole('button', { name: 'Choose another time or day' }).click();
+  await expect(page.getByRole('dialog').locator('.slots input').nth(4)).toBeAttached();
+  await audit(page, 'change time dialog');
+});
+test('the dish dialog passes accessibility checks', async ({ page }) => {
+  await openDashboard(page, 'Udaya Tiffin Room');
+  await page.getByRole('link', { name: 'Menu', exact: true }).click();
+  await page.getByRole('button', { name: 'Add a dish' }).click();
+  await audit(page, 'dish dialog');
 });
 
-test('kitchen pages fit every width and pass accessibility checks', async ({ page }) => {
-  await signIn(page, 'staff');
-  await page.goto('/kitchen');
-  await expect(page.locator('.lanes')).toBeVisible();
-  const base = page.url().replace(/\/orders$/, '');
-  await inspect(page, `${base}/orders`, () => expect(page.locator('.lanes')).toBeVisible());
-  await inspect(page, `${base}/menu`, () => expect(page.locator('.item').first()).toBeVisible());
-  await inspect(page, `${base}/settings`, () => expect(page.locator('.hours')).toBeVisible());
-});
-
-test('admin pages and dialogs fit every width and pass accessibility checks', async ({ page }) => {
-  await signIn(page, 'admin');
-  await inspect(page, '/admin', () => expect(page.locator('table')).toBeVisible());
-  await inspect(page, '/admin/activity', () => expect(page.locator('table')).toBeVisible());
-  await page.goto('/admin');
-  await page.getByRole('button', { name: 'Add a kitchen' }).click();
-  // Mid-fade colours are not the real colours.
-  await page.locator('dialog').evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
-  const { violations } = await new AxeBuilder({ page }).include('dialog').analyze();
-  expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(' | ')}`)).toEqual([]);
-});
-
-test('ordering works by keyboard alone, with visible focus', async ({ page }) => {
-  await page.goto('/k/udaya-tiffin-room');
+test('planning a visit works by keyboard alone, with visible focus', async ({ page }) => {
+  await page.goto('/r/udaya-tiffin-room');
   await expect(heading(page, 'Udaya Tiffin Room')).toBeFocused();
   const tabTo = async (name: RegExp) => {
-    for (let i = 0; i < 60; i += 1) {
+    for (let i = 0; i < 80; i += 1) {
       await page.keyboard.press('Tab');
       const focused = await page.evaluate(() => {
         const el = document.activeElement as HTMLElement;
-        return { name: el.getAttribute('aria-label') ?? el.textContent ?? '', outline: getComputedStyle(el).outlineStyle };
+        // An overlaid radio shows its focus on the label around it.
+        const shown = el.matches('input[type=radio]') ? el.closest('label')! : el;
+        return { name: el.getAttribute('aria-label') ?? (shown.textContent || ''), outline: getComputedStyle(shown).outlineStyle };
       });
       if (name.test(focused.name)) {
         expect(focused.outline).toBe('solid');
@@ -82,33 +119,46 @@ test('ordering works by keyboard alone, with visible focus', async ({ page }) =>
   };
   await tabTo(/^Add Benne/);
   await page.keyboard.press('Enter');
-  await tabTo(/Choose a pickup time/);
-  await page.keyboard.press('Enter');
-  await expect(heading(page, 'Your ticket')).toBeFocused();
-  await page.locator('.days input').first().focus();
+  await tabTo(/^(Today|Tomorrow)$/);
   await page.keyboard.press('ArrowRight');
-  await expect(page.locator('.days input').nth(1)).toBeChecked();
-  await expect(page.locator('.slots input').first()).toBeEnabled();
-  await page.keyboard.press('Tab');
+  await expect(page.locator('.slots input:enabled').first()).toBeAttached();
+  await tabTo(/^\d+:\d\d [ap]m$/);
   await page.keyboard.press('Space');
-  await expect(page.locator('.slots input').first()).toBeChecked();
+  await expect(page.locator('.slots input:checked')).toHaveCount(1);
+  await tabTo(/^Review booking$/);
+  await page.keyboard.press('Enter');
+  await expect(heading(page, 'Review your booking')).toBeFocused();
 });
 
 test('reduced motion is respected', async ({ browser }) => {
   const page = await (await browser.newContext({ reducedMotion: 'reduce' })).newPage();
-  await page.goto('/k/udaya-tiffin-room');
-  await page.getByRole('button', { name: 'Add Benne masala dosa' }).click();
-  const seconds = await page.locator('.stepper output').evaluate((el) => parseFloat(getComputedStyle(el).animationDuration));
+  await page.goto('/');
+  // The two journeys are drawn finished, not travelling.
+  await expect(page.locator('.lane-guest .lane-dot')).toHaveAttribute('cx', '560', { timeout: 1_000 });
+  const seconds = await page.locator('.hero h1').evaluate((el) => parseFloat(getComputedStyle(el).animationDuration));
   expect(seconds).toBeLessThan(0.001);
 });
 
-test('regression: the chosen day and time stay readable under the pointer', async ({ page }) => {
-  await fillTicket(page, 'udaya-tiffin-room', 'Filter coffee');
-  await pickTime(page);
-  for (const group of ['.days', '.slots']) {
-    await page.locator(`${group} input:checked`).hover();
-    const chip = page.locator(`${group} input:checked + span`);
-    await expect(chip).toHaveCSS('color', 'rgb(255, 255, 255)');
-    await expect(chip).toHaveCSS('background-color', 'rgb(11, 90, 60)');
-  }
+test('the chosen day and time stay readable under the pointer', async ({ page }) => {
+  await page.goto('/r/udaya-tiffin-room');
+  await pickTime(page, 7);
+  const chip = page.locator('.slots input:checked + span');
+  await chip.hover();
+  await expect(chip).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await expect(chip).toHaveCSS('background-color', 'rgb(122, 20, 70)');
+  await page.locator('.days input:checked + span').hover();
+  await expect(page.locator('.days input:checked + span')).toHaveCSS('color', 'rgb(255, 255, 255)');
+});
+
+test('a page opened by address starts at the top, and going back returns to the same place', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.goto('/credits');
+  await page.locator('.credits li').nth(20).scrollIntoViewIfNeeded();
+  const left = await page.evaluate(() => scrollY);
+  expect(left).toBeGreaterThan(200);
+  await page.goto('/join');
+  await expect(page.locator('.join form')).toBeVisible();
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  await page.goBack();
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(left - 50);
 });

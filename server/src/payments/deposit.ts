@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
  * handling and a pending state; neither is pretended here.
  */
 export interface DepositGateway {
-  collect(input: { orderNumber: string; amount: number }): Promise<{ reference: string }>;
+  collect(input: { bookingNumber: string; amount: number }): Promise<{ reference: string }>;
   giveBack(input: { reference: string; amount: number }): Promise<void>;
 }
 

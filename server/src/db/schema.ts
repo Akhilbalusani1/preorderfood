@@ -1,4 +1,4 @@
-import { ORDER_STATUSES } from '@pof/shared';
+import { BOOKING_STATUSES, RESTAURANT_STATUSES } from '@pof/shared';
 import type { Document, IndexDescription } from 'mongodb';
 import type { Database } from './collections.ts';
 
@@ -25,13 +25,14 @@ const schemas: Record<string, { validator: Document; indexes: IndexDescription[]
       email: str,
       phone: str,
       passwordHash: str,
-      role: { enum: ['customer', 'staff', 'admin'] },
+      role: { enum: ['customer', 'restaurant', 'admin'] },
       restaurantIds: { bsonType: 'array', items: id },
+      blocked: bool,
       isSample: bool,
       createdAt: date,
       updatedAt: date,
     }),
-    indexes: [{ key: { email: 1 }, unique: true }, { key: { restaurantIds: 1 } }],
+    indexes: [{ key: { email: 1 }, unique: true }, { key: { restaurantIds: 1 } }, { key: { createdAt: -1 } }],
   },
   sessions: {
     validator: object({ _id: str, userId: id, createdAt: date, expiresAt: date }),
@@ -47,18 +48,22 @@ const schemas: Record<string, { validator: Document; indexes: IndexDescription[]
       address: str,
       phone: str,
       description: str,
+      photo: str,
+      licence: str,
       taxRateBps: int,
-      active: bool,
-      acceptingOrders: bool,
+      status: { enum: [...RESTAURANT_STATUSES] },
+      reviewNote: str,
+      visible: bool,
       hours: { bsonType: 'array', minItems: 7, maxItems: 7, items: { oneOf: [{ bsonType: 'null' }, object({ open: int, close: int })] } },
-      leadMinutes: int,
+      holidays: { bsonType: 'array', items: object({ date: str, reason: str }) },
+      prepMinutes: int,
       daysAhead: int,
-      slotCapacity: int,
+      seats: { ...int, minimum: 1 },
       isSample: bool,
       createdAt: date,
       updatedAt: date,
     }),
-    indexes: [{ key: { slug: 1 }, unique: true }, { key: { active: 1, name: 1 } }],
+    indexes: [{ key: { slug: 1 }, unique: true }, { key: { status: 1, visible: 1, name: 1 } }],
   },
   menu_items: {
     validator: object({
@@ -69,6 +74,7 @@ const schemas: Record<string, { validator: Document; indexes: IndexDescription[]
       section: str,
       price: { ...int, minimum: 1 },
       diet: { enum: ['veg', 'egg', 'nonveg'] },
+      photo: str,
       available: bool,
       stock: { oneOf: [{ bsonType: 'null' }, int] },
       archived: bool,
@@ -78,18 +84,22 @@ const schemas: Record<string, { validator: Document; indexes: IndexDescription[]
     }),
     indexes: [{ key: { restaurantId: 1, archived: 1, section: 1, name: 1 } }],
   },
-  pickup_slots: {
-    validator: object({ _id: str, restaurantId: id, startsAt: date, booked: int }),
+  seat_blocks: {
+    validator: object({ _id: str, restaurantId: id, startsAt: date, taken: int }),
     indexes: [{ key: { startsAt: 1 }, expireAfterSeconds: 7 * 24 * 3600 }],
   },
-  orders: {
+  bookings: {
     validator: object({
       _id: id,
       number: str,
-      customerId: id,
-      customer: object({ name: str, phone: str }),
+      guestId: id,
+      guest: object({ name: str, phone: str }),
       restaurantId: id,
-      restaurant: object({ slug: str, name: str, address: str, phone: str }),
+      restaurant: object({ slug: str, name: str, address: str, phone: str, photo: str }),
+      party: { ...int, minimum: 1 },
+      arrivalAt: date,
+      prepMinutes: int,
+      requestedArrivalAt: { oneOf: [{ bsonType: 'null' }, date] },
       lines: {
         bsonType: 'array',
         minItems: 1,
@@ -98,14 +108,14 @@ const schemas: Record<string, { validator: Document; indexes: IndexDescription[]
       bill: billSchema,
       depositStatus: { enum: ['simulated_paid', 'simulated_returned', 'simulated_kept'] },
       depositReference: str,
-      pickupAt: date,
       note: str,
-      status: { enum: [...ORDER_STATUSES] },
+      status: { enum: [...BOOKING_STATUSES] },
       history: {
         bsonType: 'array',
         minItems: 1,
-        items: object({ status: { enum: [...ORDER_STATUSES] }, at: date, by: { enum: ['customer', 'kitchen'] }, reason: str }, ['reason']),
+        items: object({ status: { enum: [...BOOKING_STATUSES] }, at: date, by: { enum: ['guest', 'restaurant'] }, reason: str }, ['reason']),
       },
+      unread: object({ guest: int, restaurant: int }),
       idempotencyKey: str,
       requestHash: str,
       isSample: bool,
@@ -114,11 +124,30 @@ const schemas: Record<string, { validator: Document; indexes: IndexDescription[]
     }),
     indexes: [
       { key: { number: 1 }, unique: true },
-      { key: { customerId: 1, idempotencyKey: 1 }, unique: true },
-      { key: { customerId: 1, createdAt: -1 } },
-      { key: { restaurantId: 1, pickupAt: -1 } },
-      { key: { restaurantId: 1, status: 1, pickupAt: 1 } },
+      { key: { guestId: 1, idempotencyKey: 1 }, unique: true },
+      { key: { guestId: 1, arrivalAt: -1 } },
+      { key: { restaurantId: 1, arrivalAt: -1 } },
+      { key: { restaurantId: 1, status: 1, arrivalAt: 1 } },
+      { key: { arrivalAt: -1 } },
     ],
+  },
+  messages: {
+    validator: object({ _id: id, bookingId: id, at: date, from: { enum: ['guest', 'restaurant', 'system'] }, author: str, text: str }),
+    indexes: [{ key: { bookingId: 1, at: 1 } }],
+  },
+  photos: {
+    validator: object({
+      _id: id,
+      restaurantId: id,
+      type: { enum: ['image/jpeg', 'image/png', 'image/webp'] },
+      data: { bsonType: 'binData' },
+      createdAt: date,
+    }),
+    indexes: [{ key: { restaurantId: 1 } }],
+  },
+  emails: {
+    validator: object({ _id: id, at: date, to: str, subject: str, body: str, state: { enum: ['sent', 'kept', 'failed', 'sending'] } }),
+    indexes: [{ key: { at: -1 } }],
   },
   audit_events: {
     validator: object({ _id: id, at: date, actorId: id, actor: str, restaurantId: { oneOf: [{ bsonType: 'null' }, id] }, action: str, detail: str }),

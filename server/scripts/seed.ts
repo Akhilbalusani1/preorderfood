@@ -1,16 +1,22 @@
 // Repeatable demo data. Identifiers are derived from names, and existing records are left alone,
 // so running this twice changes nothing. `--reset` empties a LOCAL database first.
-import { createHash, randomUUID } from 'node:crypto';
-import type { DayHours, Diet, OrderStatus, Role } from '@pof/shared';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import type { BookingStatus, DayHours, Diet, Role } from '@pof/shared';
 import { ObjectId } from 'mongodb';
+import { pino } from 'pino';
 import { loadConfig } from '../src/config.ts';
 import type { MenuItemDoc, RestaurantDoc, UserDoc } from '../src/db/collections.ts';
 import { connectDatabase } from '../src/db/connection.ts';
 import { ensureSchema } from '../src/db/schema.ts';
 import { simulatedDeposits } from '../src/payments/deposit.ts';
-import { hashPassword } from '../src/services/auth.ts';
-import { createOrderService } from '../src/services/orders.ts';
-import { pickupDates, slotStarts } from '../src/services/slots.ts';
+import { createMailer } from '../src/mail/mailer.ts';
+import { createAuthService, hashPassword } from '../src/services/auth.ts';
+import { createBookingService } from '../src/services/bookings.ts';
+import { createLiveHub } from '../src/services/live.ts';
+import { createRestaurantService } from '../src/services/restaurants.ts';
+import { arrivalDates, arrivalTimes } from '../src/services/slots.ts';
 
 const config = loadConfig();
 const password = process.env.DEMO_PASSWORD;
@@ -18,11 +24,21 @@ if (!password || password.length < 10) throw new Error('Set DEMO_PASSWORD (10 or
 
 const idFor = (key: string) => new ObjectId(createHash('sha256').update(`pof:${key}`).digest('hex').slice(0, 24));
 const h = (open: number, close: number): DayHours => ({ open: open * 60, close: close * 60 });
+/** A demo photo is used only if it is really there. Names follow the dish: "Fish thali" is fish-thali.webp. */
+const photoDir = fileURLToPath(new URL('../../web/public/photos/', import.meta.url));
+const photoFor = (name: string) => {
+  const file = `${name
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')}.webp`;
+  return existsSync(photoDir + file) ? `/photos/${file}` : '';
+};
 const everyDay = (hours: DayHours) => Array.from({ length: 7 }, () => hours);
 const closedOn = (day: number, hours: DayHours) => everyDay(hours).map((value, i) => (i === day ? null : value));
 
 type Item = [section: string, name: string, rupees: number, diet: Diet, description: string, stock?: number];
-interface Kitchen {
+interface Place {
   slug: string;
   name: string;
   cuisine: string;
@@ -31,11 +47,12 @@ interface Kitchen {
   phone: string;
   description: string;
   hours: DayHours[];
-  leadMinutes: number;
+  prepMinutes: number;
+  seats: number;
   items: Item[];
 }
 
-const kitchens: Kitchen[] = [
+const places: Place[] = [
   {
     slug: 'udaya-tiffin-room',
     name: 'Udaya Tiffin Room',
@@ -45,7 +62,8 @@ const kitchens: Kitchen[] = [
     phone: '+919845000101',
     description: 'Dosas off a seasoned iron tawa and coffee by the tumbler.',
     hours: everyDay(h(7, 22)),
-    leadMinutes: 20,
+    prepMinutes: 20,
+    seats: 40,
     items: [
       ['Dosas', 'Benne masala dosa', 95, 'veg', 'Butter-crisp, with potato palya and coconut chutney'],
       ['Dosas', 'Open butter dosa', 90, 'veg', 'Thick and soft, topped with podi and onion'],
@@ -67,7 +85,8 @@ const kitchens: Kitchen[] = [
     phone: '+919845000102',
     description: 'Charcoal grill, slow-cooked gravies and rumali made to order.',
     hours: closedOn(1, h(12, 23)),
-    leadMinutes: 40,
+    prepMinutes: 40,
+    seats: 64,
     items: [
       ['From the grill', 'Seekh kebab, four', 240, 'nonveg', 'Minced mutton with green chilli and mint'],
       ['From the grill', 'Chicken malai tikka', 260, 'nonveg', 'Cream, cardamom and white pepper marinade'],
@@ -89,14 +108,15 @@ const kitchens: Kitchen[] = [
     phone: '+919845000103',
     description: 'Mangalorean and Malvani plates built around the morning catch.',
     hours: everyDay({ open: 690, close: 1350 }),
-    leadMinutes: 35,
+    prepMinutes: 35,
+    seats: 48,
     items: [
       ['Thalis', 'Fish thali', 320, 'nonveg', 'Fried fish, curry, sol kadhi, rice and two sides', 20],
       ['Thalis', 'Vegetable thali', 230, 'veg', 'Two vegetables, dal, sol kadhi, rice and pickle'],
       ['Seafood', 'Prawn ghee roast', 390, 'nonveg', 'Byadgi chilli, tamarind and plenty of ghee', 10],
       ['Seafood', 'Bangda fry', 210, 'nonveg', 'Whole mackerel, red masala, semolina crust'],
       ['Curries', 'Chicken sukka', 260, 'nonveg', 'Dry-roasted coconut and coriander'],
-      ['Curries', 'Kaju usli', 220, 'veg', 'Tender cashews with coconut and mustard seed'],
+      ['Curries', 'Misal pav', 160, 'veg', 'Sprouted beans in a hot gravy, crisp topping, soft pav'],
       ['Sides', 'Neer dosa, three', 80, 'veg', 'Soft rice crêpes'],
       ['Sides', 'Sol kadhi', 60, 'veg', 'Kokum and coconut milk, served cold'],
     ],
@@ -110,7 +130,8 @@ const kitchens: Kitchen[] = [
     phone: '+919845000104',
     description: 'Stuffed parathas with white butter, plus a short list of curries.',
     hours: everyDay(h(8, 23)),
-    leadMinutes: 25,
+    prepMinutes: 25,
+    seats: 36,
     items: [
       ['Parathas', 'Aloo pyaaz paratha', 95, 'veg', 'Potato, onion and ajwain, with white butter and curd'],
       ['Parathas', 'Gobi paratha', 100, 'veg', 'Grated cauliflower, ginger and green chilli'],
@@ -131,7 +152,8 @@ const kitchens: Kitchen[] = [
     phone: '+919845000105',
     description: 'Hand-folded momos and broths that take all morning.',
     hours: closedOn(2, h(11, 22)),
-    leadMinutes: 30,
+    prepMinutes: 30,
+    seats: 28,
     items: [
       ['Momos', 'Pork momos, eight', 220, 'nonveg', 'Steamed, with roasted chilli sauce'],
       ['Momos', 'Chicken momos, eight', 200, 'nonveg', 'Steamed, ginger and spring onion'],
@@ -151,7 +173,8 @@ const kitchens: Kitchen[] = [
     phone: '+919845000106',
     description: 'Iyengar bakery classics, sandwiches and single-estate coffee.',
     hours: closedOn(0, { open: 450, close: 1200 }),
-    leadMinutes: 15,
+    prepMinutes: 15,
+    seats: 24,
     items: [
       ['Baked', 'Khara bun', 30, 'veg', 'Soft bun with onion, chilli and curry leaf', 24],
       ['Baked', 'Vegetable puff', 35, 'veg', 'Flaky pastry, spiced filling', 18],
@@ -164,16 +187,19 @@ const kitchens: Kitchen[] = [
   },
 ];
 
-const accounts: { name: string; email: string; phone: string; role: Role; kitchens: string[] }[] = [
-  { name: 'Demo Customer', email: 'customer@demo.example', phone: '+919900000001', role: 'customer', kitchens: [] },
+const accounts: { name: string; email: string; phone: string; role: Role; places: string[]; signsIn: boolean }[] = [
+  { name: 'Demo Customer', email: 'customer@demo.example', phone: '+919900000001', role: 'customer', places: [], signsIn: true },
   {
-    name: 'Demo Kitchen Staff',
-    email: 'staff@demo.example',
+    name: 'Demo Owner',
+    email: 'owner@demo.example',
     phone: '+919900000002',
-    role: 'staff',
-    kitchens: ['udaya-tiffin-room', 'konkan-lunch-home'],
+    role: 'restaurant',
+    places: ['udaya-tiffin-room', 'konkan-lunch-home'],
+    signsIn: true,
   },
-  { name: 'Demo Admin', email: 'admin@demo.example', phone: '+919900000003', role: 'admin', kitchens: [] },
+  { name: 'Demo Admin', email: 'admin@demo.example', phone: '+919900000003', role: 'admin', places: [], signsIn: true },
+  { name: 'Meera Nair', email: 'meera@demo.example', phone: '+919900000004', role: 'customer', places: [], signsIn: false },
+  { name: 'Arjun Shetty', email: 'arjun@demo.example', phone: '+919900000005', role: 'customer', places: [], signsIn: false },
 ];
 
 const database = await connectDatabase(config);
@@ -195,34 +221,43 @@ try {
     docs.map(({ _id, ...rest }) => ({ updateOne: { filter: { _id }, update: { $setOnInsert: rest }, upsert: true } }));
 
   const passwordHash = await hashPassword(password);
+  // These people only fill the demo restaurant's day; nobody knows their password.
+  const nobodysHash = await hashPassword(randomBytes(24).toString('hex'));
   const users: UserDoc[] = accounts.map((a) => ({
     _id: idFor(`user:${a.email}`),
     name: a.name,
     email: a.email,
     phone: a.phone,
-    passwordHash,
+    passwordHash: a.signsIn ? passwordHash : nobodysHash,
     role: a.role,
-    restaurantIds: a.kitchens.map((slug) => idFor(`kitchen:${slug}`)),
+    restaurantIds: a.places.map((slug) => idFor(`place:${slug}`)),
+    blocked: false,
     ...stamps,
   }));
-  const restaurants: RestaurantDoc[] = kitchens.map(({ items: _items, ...k }) => ({
-    _id: idFor(`kitchen:${k.slug}`),
+  const restaurants: RestaurantDoc[] = places.map(({ items: _items, ...k }, i) => ({
+    _id: idFor(`place:${k.slug}`),
     ...k,
+    photo: photoFor(k.slug),
+    licence: '',
     taxRateBps: 500,
-    active: true,
-    acceptingOrders: true,
-    daysAhead: 2,
-    slotCapacity: 6,
+    status: 'approved',
+    reviewNote: '',
+    visible: true,
+    holidays: [],
+    daysAhead: 7,
     ...stamps,
+    // In the order listed, which is the order an owner sees them in.
+    createdAt: new Date(now.getTime() - (places.length - i) * 60_000),
   }));
-  const items: MenuItemDoc[] = kitchens.flatMap((k) =>
+  const items: MenuItemDoc[] = places.flatMap((k) =>
     k.items.map(([section, name, rupees, diet, description, stock]) => ({
       _id: idFor(`item:${k.slug}:${name}`),
-      restaurantId: idFor(`kitchen:${k.slug}`),
+      restaurantId: idFor(`place:${k.slug}`),
       section,
       name,
       price: rupees * 100,
       diet,
+      photo: photoFor(name),
       description,
       available: true,
       stock: stock ?? null,
@@ -235,62 +270,110 @@ try {
     await database.restaurants.bulkWrite(insertMissing(restaurants)),
     await database.menuItems.bulkWrite(insertMissing(items)),
   ];
-  console.log(`Added ${u.upsertedCount} accounts, ${r.upsertedCount} kitchens, ${m.upsertedCount} menu items.`);
+  console.log(`Added ${u.upsertedCount} accounts, ${r.upsertedCount} restaurants, ${m.upsertedCount} dishes.`);
 
-  // Sample orders go through the real order service, so they obey every rule.
-  if (await database.orders.countDocuments({ isSample: true }, { limit: 1 })) {
-    console.log('Sample orders already exist.');
+  const live = createLiveHub();
+  const [customer, owner, , meera, arjun] = users as [UserDoc, UserDoc, UserDoc, UserDoc, UserDoc];
+
+  // Sample bookings go through the real service, so they obey every rule.
+  if (await database.bookings.countDocuments({ isSample: true }, { limit: 1 })) {
+    console.log('Sample bookings already exist.');
   } else {
-    const orders = createOrderService(database, simulatedDeposits);
-    const [customer, staff] = users as [UserDoc, UserDoc];
+    const service = createBookingService(database, simulatedDeposits, live);
     const udaya = restaurants[0]!;
     const twoDaysAgo = new Date(now.getTime() - 2 * 86_400_000);
-    const samples: { at: Date; slot: number; lines: [string, number][]; path: OrderStatus[] }[] = [
+    const samples: { who: UserDoc; at: Date; slot: number; party: number; lines: [string, number][]; path: BookingStatus[]; chat?: string[] }[] = [
       {
+        who: customer,
         at: twoDaysAgo,
         slot: 6,
+        party: 2,
         lines: [
           ['Thatte idli, two', 1],
           ['Filter coffee', 2],
         ],
-        path: ['accepted', 'preparing', 'ready', 'collected'],
+        path: ['confirmed', 'preparing', 'ready', 'seated', 'completed'],
       },
       {
+        who: customer,
         at: now,
-        slot: 1,
+        slot: 2,
+        party: 2,
         lines: [
           ['Benne masala dosa', 2],
           ['Filter coffee', 2],
         ],
-        path: ['accepted', 'preparing'],
+        path: ['confirmed'],
+        chat: ['Could we sit near the window?', 'Yes, table by the window is yours.'],
       },
       {
+        who: meera,
         at: now,
-        slot: 3,
+        slot: 1,
+        party: 4,
         lines: [
-          ['Medu vada, two', 1],
-          ['Kesari bath', 1],
+          ['Open butter dosa', 3],
+          ['Khara pongal', 1],
+          ['Medu vada, two', 2],
+        ],
+        path: ['confirmed', 'preparing'],
+      },
+      {
+        who: arjun,
+        at: now,
+        slot: 5,
+        party: 3,
+        lines: [
+          ['Rava onion dosa', 2],
+          ['Kesari bath', 3],
         ],
         path: [],
       },
     ];
     for (const sample of samples) {
-      const starts = pickupDates(udaya, sample.at).flatMap((date) => slotStarts(udaya, date, sample.at));
+      const times = arrivalDates(udaya, sample.at).flatMap((date) => arrivalTimes(udaya, date, sample.at));
       const lines = sample.lines.map(([name, quantity]) => ({ itemId: idFor(`item:${udaya.slug}:${name}`).toHexString(), quantity }));
       const restaurantId = udaya._id.toHexString();
-      const { bill } = await orders.quote({ restaurantId, lines });
-      const { order } = await orders.place(
-        customer,
-        { restaurantId, lines, pickupAt: starts[sample.slot]!.toISOString(), note: '', expectedTotal: bill.total },
+      const { bill } = await service.quote({ restaurantId, lines });
+      const { booking } = await service.create(
+        sample.who,
+        { restaurantId, party: sample.party, lines, arrivalAt: times[sample.slot]!.toISOString(), note: '', expectedTotal: bill.total },
         randomUUID(),
         sample.at,
       );
-      for (const to of sample.path) await orders.changeStatus(staff, udaya._id, order.id, { to, reason: '' }, now);
+      for (const to of sample.path) await service.changeStatus(owner, udaya._id, booking.id, { to, reason: '' }, now);
+      const [asked, answered] = sample.chat ?? [];
+      if (asked) await service.sendMine(sample.who, booking.id, asked, now);
+      if (answered) await service.sendOurs(udaya._id, booking.id, answered, now);
     }
-    await database.orders.updateMany({ customerId: customer._id }, { $set: { isSample: true } });
-    console.log(`Added ${samples.length} sample orders.`);
+    await database.bookings.updateMany({ guestId: { $in: [customer._id, meera._id, arjun._id] } }, { $set: { isSample: true } });
+    console.log(`Added ${samples.length} sample bookings.`);
   }
-  console.log(`Demo accounts: ${accounts.map((a) => a.email).join(', ')}. Their password is DEMO_PASSWORD in .env.`);
+
+  // One restaurant waiting for approval, signed up the way a real owner would.
+  if (!(await database.users.findOne({ email: 'newowner@demo.example' }))) {
+    const auth = createAuthService(database);
+    const mailer = createMailer(database, pino({ level: 'silent' }), null, config.ADMIN_EMAIL);
+    const service = createRestaurantService(database, auth, mailer, live, config.PUBLIC_URL || config.APP_ORIGINS[0]!);
+    await service.join({
+      owner: { name: 'Demo New Owner', email: 'newowner@demo.example', phone: '+919900000006', password },
+      restaurant: {
+        name: 'The Appam Table',
+        cuisine: 'Kerala',
+        area: 'HSR Layout',
+        address: '19, 27th Main Road, Sector 2, Bengaluru 560102',
+        phone: '+919845000107',
+        description: 'Lacy appams, slow stews and a proper sadya on Sundays.',
+        licence: '',
+        photo: photoFor('the-appam-table'),
+        seats: 32,
+      },
+    });
+    console.log('Added one restaurant that is waiting for approval.');
+  }
+  console.log(
+    `Demo accounts: ${[...accounts.filter((a) => a.signsIn).map((a) => a.email), 'newowner@demo.example'].join(', ')}. Their password is DEMO_PASSWORD in .env.`,
+  );
 } finally {
   await database.client.close();
 }

@@ -1,36 +1,48 @@
 import type {
+  Account,
   ActivityEvent,
+  AdminOverview,
+  AdminRestaurantPatch,
+  Booking,
+  CreateBookingInput,
+  Email,
+  JoinInput,
   LoginInput,
+  ManagedRestaurant,
+  ManageRestaurantPatch,
   Me,
   MenuItem,
   MenuItemInput,
   MenuItemPatch,
-  Order,
+  Message,
   PageMeta,
   PasswordChangeInput,
-  PlaceOrderInput,
+  Person,
   ProfileInput,
   Quote,
   QuoteInput,
   RegisterInput,
+  RestaurantBooking,
   RestaurantDetail,
-  RestaurantInput,
-  RestaurantPatch,
+  RestaurantStatus,
   RestaurantSummary,
-  SettingsPatch,
+  ReviewInput,
   Slot,
-  StaffMember,
-  StaffOrder,
-  StaffRestaurant,
   StatusChangeInput,
 } from '@pof/shared';
 import { isActive } from '@pof/shared';
-import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import { request } from './client.ts';
 
 type Data<T> = { data: T };
 type Page<T, M = PageMeta> = { data: T[]; meta: M };
+type View = 'active' | 'past';
 const get = <T>(path: string) => request<Data<T>>(path).then((r) => r.data);
+const send = <T>(path: string, method: 'POST' | 'PATCH' | 'DELETE', body?: unknown, headers?: Record<string, string>) =>
+  request<Data<T> | undefined>(path, { method, body, headers }).then((r) => r?.data as T);
+
+/** Screens are refreshed by the live connection; these slower timers cover the times it is down. */
+const FALLBACK = 30_000;
 
 /** A mutation that refreshes the given queries once it settles, including after a conflict. */
 function useChange<Input, Output>(run: (input: Input) => Promise<Output>, stale: QueryKey[]) {
@@ -40,51 +52,61 @@ function useChange<Input, Output>(run: (input: Input) => Promise<Output>, stale:
 
 /* ---------- Account ---------- */
 
+const PUBLIC = ['me', 'restaurants', 'restaurant', 'slots', 'quote'];
 export const useMe = () => useQuery({ queryKey: ['me'], queryFn: () => get<Me | null>('/auth/me'), staleTime: 60_000 });
 
 function useSignIn<Input>(path: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (body: Input) => request<Data<Me>>(path, { method: 'POST', body }).then((r) => r.data),
+    mutationFn: (body: Input) => send<Me>(path, 'POST', body),
     onSuccess: (me) => {
-      // Nothing cached for a previous person may survive.
-      client.removeQueries({ predicate: (q) => q.queryKey[0] !== 'me' && q.queryKey[0] !== 'kitchens' && q.queryKey[0] !== 'kitchen' });
+      // Nothing private cached for a previous person may survive.
+      client.removeQueries({ predicate: (q) => !PUBLIC.includes(String(q.queryKey[0])) });
       client.setQueryData(['me'], me);
     },
   });
 }
 export const useLogin = () => useSignIn<LoginInput>('/auth/login');
 export const useRegister = () => useSignIn<RegisterInput>('/auth/register');
+export const useJoin = () => useSignIn<JoinInput>('/auth/join');
 export function useLogout() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => request<void>('/auth/logout', { method: 'POST' }),
+    mutationFn: () => send<void>('/auth/logout', 'POST'),
     onSuccess: () => {
       client.clear();
       client.setQueryData(['me'], null);
     },
   });
 }
-export const useUpdateProfile = () => useChange((body: ProfileInput) => request('/auth/me', { method: 'PATCH', body }), [['me']]);
-export const useChangePassword = () => useChange((body: PasswordChangeInput) => request('/auth/password', { method: 'POST', body }), []);
+export const useUpdateProfile = () => useChange((body: ProfileInput) => send('/auth/me', 'PATCH', body), [['me']]);
+export const useChangePassword = () => useChange((body: PasswordChangeInput) => send('/auth/password', 'POST', body), []);
 
-/* ---------- Browsing and ordering ---------- */
+/* ---------- Browsing and booking ---------- */
 
-export const useKitchens = (q: string, cuisine: string, page: number) =>
+export const useRestaurants = (q: string, cuisine: string, page: number) =>
   useQuery({
-    queryKey: ['kitchens', q, cuisine, page],
+    queryKey: ['restaurants', q, cuisine, page],
     queryFn: () =>
       request<Page<RestaurantSummary, PageMeta & { cuisines: string[] }>>(`/restaurants?${new URLSearchParams({ q, cuisine, page: String(page) })}`),
     placeholderData: keepPreviousData,
     refetchInterval: 60_000,
   });
-export const useKitchen = (slug: string) =>
-  useQuery({ queryKey: ['kitchen', slug], queryFn: () => get<RestaurantDetail>(`/restaurants/${slug}`), enabled: slug !== '' });
-export const useSlots = (slug: string, date: string) =>
+export const useRestaurant = (slug: string) =>
+  useQuery({ queryKey: ['restaurant', slug], queryFn: () => get<RestaurantDetail>(`/restaurants/${slug}`), enabled: slug !== '' });
+/** What the list already knows, so a restaurant's page has its photo and name from the first frame. */
+export const knownSummary = (client: QueryClient, slug: string) =>
+  client
+    .getQueriesData<Page<RestaurantSummary>>({ queryKey: ['restaurants'] })
+    .flatMap(([, page]) => page?.data ?? [])
+    .find((r) => r.slug === slug);
+
+export const useSlots = (slug: string, date: string, party: number) =>
   useQuery({
-    queryKey: ['slots', slug, date],
-    queryFn: () => get<Slot[]>(`/restaurants/${slug}/slots?date=${date}`),
+    queryKey: ['slots', slug, date, party],
+    queryFn: () => get<Slot[]>(`/restaurants/${slug}/slots?date=${date}&party=${party}`),
     enabled: date !== '',
+    placeholderData: (previous, query) => (query?.queryKey[2] === date ? previous : undefined),
     refetchInterval: 60_000,
   });
 export const useQuote = (input: QuoteInput) =>
@@ -92,86 +114,110 @@ export const useQuote = (input: QuoteInput) =>
     queryKey: ['quote', input],
     enabled: input.lines.length > 0,
     placeholderData: keepPreviousData,
-    queryFn: () => request<Data<Quote>>('/orders/quote', { method: 'POST', body: input }).then((r) => r.data),
+    queryFn: () => send<Quote>('/bookings/quote', 'POST', input),
   });
-export const usePlaceOrder = () =>
+export const useBook = () =>
   useChange(
-    ({ body, key }: { body: PlaceOrderInput; key: string }) =>
-      request<Data<Order>>('/orders', { method: 'POST', body, headers: { 'Idempotency-Key': key } }).then((r) => r.data),
-    [['orders'], ['quote'], ['slots'], ['kitchen'], ['kitchens']],
+    ({ body, key }: { body: CreateBookingInput; key: string }) => send<Booking>('/bookings', 'POST', body, { 'Idempotency-Key': key }),
+    [['bookings'], ['quote'], ['slots'], ['restaurant'], ['restaurants']],
   );
-export const useMyOrders = (view: 'active' | 'past', page: number) =>
+export const useMyBookings = (view: View, page: number, enabled = true) =>
   useQuery({
-    queryKey: ['orders', view, page],
-    queryFn: () => request<Page<Order>>(`/orders?view=${view}&page=${page}`),
+    queryKey: ['bookings', view, page],
+    queryFn: () => request<Page<Booking>>(`/bookings?view=${view}&page=${page}`),
     placeholderData: keepPreviousData,
-    refetchInterval: view === 'active' ? 20_000 : false,
+    refetchInterval: view === 'active' ? FALLBACK : false,
+    enabled,
   });
-export const useOrder = (id: string) =>
+export const useBooking = (id: string) =>
   useQuery({
-    queryKey: ['orders', id],
-    queryFn: () => get<Order>(`/orders/${id}`),
-    refetchInterval: (q) => (q.state.data && isActive(q.state.data.status) ? 10_000 : false),
+    queryKey: ['bookings', id],
+    queryFn: () => get<Booking>(`/bookings/${id}`),
+    refetchInterval: (q) => (q.state.data && isActive(q.state.data.status) ? FALLBACK : false),
   });
-export const useCancelOrder = (id: string) =>
-  useChange(() => request<Data<Order>>(`/orders/${id}/cancel`, { method: 'POST' }), [['orders'], ['slots'], ['kitchen']]);
+export const useCancelBooking = (id: string) =>
+  useChange(() => send<Booking>(`/bookings/${id}/cancel`, 'POST'), [['bookings'], ['slots'], ['restaurant']]);
+export const useAskNewTime = (id: string) =>
+  useChange((arrivalAt: string) => send<Booking>(`/bookings/${id}/time`, 'POST', { arrivalAt }), [['bookings'], ['slots']]);
 
-/* ---------- Kitchen staff ---------- */
+/* ---------- Conversation: the same for both sides, at different addresses ---------- */
 
-export const useMyKitchens = (enabled = true) =>
-  useQuery({ queryKey: ['staff'], queryFn: () => get<StaffRestaurant[]>('/staff/restaurants'), enabled });
-const staff = (rid: string) => `/staff/restaurants/${rid}`;
-export const useKitchenOrders = (rid: string, view: 'active' | 'past', page: number) =>
+const chatPath = (bookingId: string, rid?: string) => (rid ? `/manage/${rid}/bookings/${bookingId}` : `/bookings/${bookingId}`);
+const chatKey = (bookingId: string, rid?: string) => (rid ? ['manage', rid, 'bookings', bookingId, 'messages'] : ['bookings', bookingId, 'messages']);
+export const useMessages = (bookingId: string, rid?: string) =>
   useQuery({
-    queryKey: ['staff', rid, 'orders', view, page],
-    queryFn: () => request<Page<StaffOrder>>(`${staff(rid)}/orders?view=${view}&page=${page}`),
+    queryKey: chatKey(bookingId, rid),
+    queryFn: () => get<Message[]>(`${chatPath(bookingId, rid)}/messages`),
+    refetchInterval: FALLBACK,
+  });
+export const useSendMessage = (bookingId: string, rid?: string) =>
+  useChange((text: string) => send<Message>(`${chatPath(bookingId, rid)}/messages`, 'POST', { text }), [chatKey(bookingId, rid)]);
+export const useMarkRead = (bookingId: string, rid?: string) =>
+  useChange(() => send<void>(`${chatPath(bookingId, rid)}/read`, 'POST'), [rid ? ['manage', rid, 'bookings'] : ['bookings']]);
+
+/* ---------- Running a restaurant ---------- */
+
+const EVERYWHERE: QueryKey[] = [['manage'], ['admin'], ['restaurant'], ['restaurants'], ['slots']];
+const manage = (rid: string) => `/manage/${rid}`;
+
+export const useMyRestaurants = () => useQuery({ queryKey: ['manage'], queryFn: () => get<ManagedRestaurant[]>('/manage') });
+export const useRestaurantBookings = (rid: string, view: View, page: number) =>
+  useQuery({
+    queryKey: ['manage', rid, 'bookings', view, page],
+    queryFn: () => request<Page<RestaurantBooking>>(`${manage(rid)}/bookings?view=${view}&page=${page}`),
     placeholderData: (previous, query) => (query?.queryKey[1] === rid && query.queryKey[3] === view ? previous : undefined),
-    refetchInterval: view === 'active' ? 10_000 : false,
+    refetchInterval: view === 'active' ? FALLBACK : false,
   });
-export const useMoveOrder = (rid: string) =>
+export const useMoveBooking = (rid: string) =>
   useChange(
-    ({ id, ...body }: StatusChangeInput & { id: string }) => request(`${staff(rid)}/orders/${id}/status`, { method: 'POST', body }),
-    [['staff', rid, 'orders']],
+    ({ id, ...body }: StatusChangeInput & { id: string }) => send(`${manage(rid)}/bookings/${id}/status`, 'POST', body),
+    [['manage', rid, 'bookings'], ['admin'], ['slots']],
   );
-export const useStaffMenu = (rid: string) => useQuery({ queryKey: ['staff', rid, 'menu'], queryFn: () => get<MenuItem[]>(`${staff(rid)}/menu`) });
+export const useAnswerTime = (rid: string) =>
+  useChange(
+    ({ id, accept }: { id: string; accept: boolean }) => send(`${manage(rid)}/bookings/${id}/time`, 'POST', { accept }),
+    [['manage', rid, 'bookings'], ['slots']],
+  );
+export const useBroadcast = (rid: string) =>
+  useChange((text: string) => send<{ sent: number }>(`${manage(rid)}/broadcast`, 'POST', { text }), [['manage', rid, 'bookings']]);
+export const useMenu = (rid: string) => useQuery({ queryKey: ['manage', rid, 'menu'], queryFn: () => get<MenuItem[]>(`${manage(rid)}/menu`) });
 export const useSaveItem = (rid: string) =>
   useChange(
     ({ id, body }: { id: string | null; body: MenuItemInput | MenuItemPatch }) =>
-      request(id ? `${staff(rid)}/menu/${id}` : `${staff(rid)}/menu`, { method: id ? 'PATCH' : 'POST', body }),
-    [['staff', rid, 'menu'], ['kitchen']],
+      send(id ? `${manage(rid)}/menu/${id}` : `${manage(rid)}/menu`, id ? 'PATCH' : 'POST', body),
+    [['manage', rid, 'menu'], ['restaurant']],
   );
 export const useRemoveItem = (rid: string) =>
-  useChange((id: string) => request(`${staff(rid)}/menu/${id}`, { method: 'DELETE' }), [['staff', rid, 'menu'], ['kitchen']]);
-export const useSaveSettings = (rid: string) =>
-  useChange((body: SettingsPatch) => request(staff(rid), { method: 'PATCH', body }), [['staff'], ['kitchen'], ['kitchens'], ['slots']]);
+  useChange((id: string) => send(`${manage(rid)}/menu/${id}`, 'DELETE'), [['manage', rid, 'menu'], ['restaurant']]);
+export const useSaveRestaurant = (rid: string) => useChange((body: ManageRestaurantPatch) => send(manage(rid), 'PATCH', body), EVERYWHERE);
+export const useResubmit = (rid: string) => useChange(() => send(`${manage(rid)}/resubmit`, 'POST'), EVERYWHERE);
+export const useUploadPhoto = (rid: string) => useChange((photo: Blob) => send<{ photo: string }>(`${manage(rid)}/photos`, 'POST', photo), []);
 
 /* ---------- Administration ---------- */
 
-export const useAdminKitchens = (page: number) =>
+export type AdminRestaurant = ManagedRestaurant & { people: Person[] };
+const useAdminPage = <T, M = PageMeta>(name: string, page: number, query = '') =>
   useQuery({
-    queryKey: ['admin', 'kitchens', page],
-    queryFn: () => request<Page<StaffRestaurant>>(`/admin/restaurants?page=${page}`),
+    queryKey: ['admin', name, query, page],
+    queryFn: () => request<Page<T, M>>(`/admin/${name}?page=${page}${query}`),
     placeholderData: keepPreviousData,
+    refetchInterval: FALLBACK,
   });
-export const useCreateKitchen = () =>
-  useChange(
-    (body: RestaurantInput) => request<Data<StaffRestaurant>>('/admin/restaurants', { method: 'POST', body }).then((r) => r.data),
-    [['admin'], ['staff'], ['kitchens']],
-  );
-export const useUpdateKitchen = (rid: string) =>
-  useChange(
-    (body: RestaurantPatch) => request(`/admin/restaurants/${rid}`, { method: 'PATCH', body }),
-    [['admin'], ['staff'], ['kitchens'], ['kitchen']],
-  );
-export const useKitchenStaff = (rid: string) =>
-  useQuery({ queryKey: ['admin', 'staff', rid], queryFn: () => get<StaffMember[]>(`/admin/restaurants/${rid}/staff`) });
-export const useAssignStaff = (rid: string) =>
-  useChange((email: string) => request(`/admin/restaurants/${rid}/staff`, { method: 'POST', body: { email } }), [['admin']]);
-export const useRemoveStaff = (rid: string) =>
-  useChange((userId: string) => request(`/admin/restaurants/${rid}/staff/${userId}`, { method: 'DELETE' }), [['admin']]);
-export const useActivity = (page: number) =>
-  useQuery({
-    queryKey: ['admin', 'activity', page],
-    queryFn: () => request<Page<ActivityEvent>>(`/admin/activity?page=${page}`),
-    placeholderData: keepPreviousData,
-  });
+export const useOverview = () =>
+  useQuery({ queryKey: ['admin', 'overview'], queryFn: () => get<AdminOverview>('/admin/overview'), refetchInterval: FALLBACK });
+export const useAdminRestaurants = (status: RestaurantStatus | '', page: number) =>
+  useAdminPage<AdminRestaurant>('restaurants', page, status && `&status=${status}`);
+export const useAllBookings = (view: View, page: number) => useAdminPage<RestaurantBooking>('bookings', page, `&view=${view}`);
+export const useAccounts = (page: number) => useAdminPage<Account>('accounts', page);
+export const useEmails = (page: number) => useAdminPage<Email, PageMeta & { delivering: boolean }>('emails', page);
+export const useActivity = (page: number) => useAdminPage<ActivityEvent>('activity', page);
+
+export const useAdminUpdate = (rid: string) =>
+  useChange((body: AdminRestaurantPatch) => send(`/admin/restaurants/${rid}`, 'PATCH', body), EVERYWHERE);
+export const useReview = (rid: string) => useChange((body: ReviewInput) => send(`/admin/restaurants/${rid}/review`, 'POST', body), EVERYWHERE);
+export const useAddPerson = (rid: string) => useChange((email: string) => send(`/admin/restaurants/${rid}/people`, 'POST', { email }), [['admin']]);
+export const useRemovePerson = (rid: string) =>
+  useChange((userId: string) => send(`/admin/restaurants/${rid}/people/${userId}`, 'DELETE'), [['admin']]);
+export const useBlock = () =>
+  useChange(({ id, blocked }: { id: string; blocked: boolean }) => send(`/admin/accounts/${id}`, 'PATCH', { blocked }), [['admin']]);
+export const useResend = () => useChange((id: string) => send(`/admin/emails/${id}/resend`, 'POST'), [['admin', 'emails']]);

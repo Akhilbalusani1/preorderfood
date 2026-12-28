@@ -1,25 +1,28 @@
 import { expect, test } from '@playwright/test';
-import { fillTicket, heading, newCustomer, order, ORIGIN, PASSWORD, pickTime, read, signIn, watchConsole } from './support.ts';
+import { bookButton, bookTable, heading, newCustomer, ORIGIN, PASSWORD, pickTime, plan, read, signIn, unique, watchConsole } from './support.ts';
 
-test('a visitor registers mid-checkout, orders, tracks and cancels', async ({ page }) => {
+test('a visitor plans a visit, registers on the way, books, and cancels', async ({ page }) => {
+  test.setTimeout(60_000);
   const noProblems = watchConsole(page);
   await page.goto('/');
-  await page.getByRole('searchbox').fill('malleshwaram');
-  await page.getByRole('link', { name: /Udaya Tiffin Room/ }).click();
-  await page.getByRole('button', { name: 'Add Benne masala dosa' }).click();
-  await page.getByRole('button', { name: 'One more Benne masala dosa' }).click();
-  await page.getByRole('button', { name: 'Add Filter coffee' }).click();
-  const ticket = page.getByRole('complementary', { name: 'Your ticket' });
-  await expect(ticket).toContainText('₹225');
-  await ticket.getByRole('link', { name: 'Choose a pickup time' }).click();
+  await page.getByRole('searchbox').fill('paratha junc');
+  await page.getByRole('link', { name: /Paratha Junction/ }).click();
+  await page.getByRole('button', { name: 'Add Aloo pyaaz paratha' }).click();
+  await page.getByRole('button', { name: 'One more Aloo pyaaz paratha' }).click();
+  await pickTime(page);
+  await page.getByRole('button', { name: 'One more People' }).click();
+  // A larger party has to choose its time again.
+  await expect(page.getByText('No time chosen')).toBeVisible();
+  await pickTime(page);
+  await page.getByRole('link', { name: 'Review booking' }).click();
 
-  await expect(page.getByText('₹236.25')).toBeVisible();
+  await expect(page.getByLabel('Bill').getByText('Advance, simulated')).toBeVisible();
   await page.reload();
-  await expect(page.getByText('₹236.25')).toBeVisible();
-  await page.getByRole('link', { name: 'Sign in to order' }).click();
+  await expect(page.getByText(/^Arriving/)).toContainText('Tomorrow');
+  await page.getByRole('link', { name: 'Sign in to book' }).click();
   await page.getByRole('link', { name: 'Create an account' }).click();
   await page.getByLabel('Name').fill('Asha Rao');
-  await page.getByLabel('Email').fill(`asha-${Date.now()}@example.com`);
+  await page.getByLabel('Email').fill(`asha-${unique()}@example.com`);
   await page.getByLabel('Mobile number').fill('12345');
   await page.getByLabel('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Create account' }).click();
@@ -27,30 +30,24 @@ test('a visitor registers mid-checkout, orders, tracks and cancels', async ({ pa
   await page.getByLabel('Mobile number').fill('98765 43210');
   await page.getByRole('button', { name: 'Create account' }).click();
 
-  await expect(heading(page, 'Your ticket')).toBeVisible();
-  await page.getByRole('button', { name: 'Place order' }).click();
-  await expect(page.getByText('Choose a pickup time first.')).toBeVisible();
-  await pickTime(page);
-  await page.getByLabel(/Note for the kitchen/).fill('Less spicy');
-  await page.getByRole('button', { name: 'Place order' }).click();
-
-  await expect(page.getByText(/Order placed\. Sent to the kitchen/)).toBeVisible();
-  await expect(page.getByText('Deposit, simulated')).toBeVisible();
+  await expect(heading(page, 'Review your booking')).toBeVisible();
+  await page.getByLabel(/Note for the restaurant/).fill('Birthday, please keep a corner table');
+  await bookButton(page).click();
+  await expect(page.getByText('Sent to Paratha Junction. Your seats are held while they confirm.')).toBeVisible();
+  await expect(page.getByText(/3 people$/)).toBeVisible();
   await page.reload();
-  await expect(page.getByText('Your note: Less spicy')).toBeVisible();
-  await expect(page.getByRole('link', { name: /Ticket 0/ })).toBeVisible();
+  await expect(page.getByText('Birthday, please keep a corner table')).toBeVisible();
 
-  await page.getByRole('button', { name: 'Cancel order' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Cancel order' }).click();
-  await expect(page.getByText('This order was cancelled.')).toBeVisible();
-  await expect(page.getByText('Deposit returned, simulated')).toBeVisible();
-  await page.getByRole('link', { name: 'My orders' }).first().click();
-  await page.getByRole('button', { name: 'Past' }).click();
-  await expect(page.getByRole('link', { name: /Udaya Tiffin Room/ })).toContainText('Cancelled');
+  await page.getByRole('button', { name: 'Cancel booking' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel booking' }).click();
+  await expect(page.getByText(/advance returned/i)).toBeVisible();
+  await page.getByRole('link', { name: 'My bookings' }).first().click();
+  await page.getByRole('link', { name: 'Past' }).click();
+  await expect(page.getByRole('link', { name: /Paratha Junction/ })).toContainText('Cancelled');
   noProblems();
 });
 
-test('regression: a failed sign-in says so', async ({ page }) => {
+test('a failed sign-in says so', async ({ page }) => {
   await page.goto('/sign-in');
   await page.getByLabel('Email').fill('customer@demo.example');
   await page.getByLabel('Password').fill('not the password');
@@ -58,70 +55,70 @@ test('regression: a failed sign-in says so', async ({ page }) => {
   await expect(page.getByRole('alert')).toContainText('do not match');
 });
 
-test('a ticket holds one kitchen, and asks before replacing', async ({ page }) => {
-  await page.goto('/k/udaya-tiffin-room');
+test('a plan is for one restaurant, and asks before switching', async ({ page }) => {
+  await page.goto('/r/udaya-tiffin-room');
   await page.getByRole('button', { name: 'Add Filter coffee' }).click();
-  await page.goto('/k/konkan-lunch-home');
+  await page.goto('/r/konkan-lunch-home');
   await page.getByRole('button', { name: 'Add Sol kadhi' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Start a new ticket?' });
+  const dialog = page.getByRole('dialog', { name: 'Switch to Konkan Lunch Home?' });
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await page.getByRole('button', { name: 'Add Sol kadhi' }).click();
-  await dialog.getByRole('button', { name: 'Order from Konkan Lunch Home' }).click();
-  await expect(page.getByRole('complementary', { name: 'Your ticket' })).toContainText('Sol kadhi');
+  await dialog.getByRole('button', { name: 'Switch' }).click();
+  await expect(page.getByText(/^1 dish, ₹/)).toBeVisible();
 });
 
-test('a price change during checkout is shown, not silently charged', async ({ page, browser }) => {
+test('a price change while reviewing is shown, not silently charged', async ({ page, browser }) => {
   await newCustomer(page);
-  await fillTicket(page, 'paratha-junction', 'Sweet lassi');
-  await pickTime(page);
-  await expect(page.getByText('₹73.50')).toBeVisible();
+  await plan(page, 'paratha-junction', 'Sweet lassi');
+  const total = page.locator('.bill-total dd');
+  const before = await total.textContent();
 
   const admin = await (await browser.newContext()).newPage();
   await signIn(admin, 'admin');
-  const kitchens = await read<{ id: string; slug: string }[]>(admin, '/staff/restaurants');
-  const rid = kitchens.find((k) => k.slug === 'paratha-junction')!.id;
-  const menu = await read<{ id: string; name: string }[]>(admin, `/staff/restaurants/${rid}/menu`);
+  const restaurants = await read<{ id: string; slug: string }[]>(admin, '/manage');
+  const rid = restaurants.find((r) => r.slug === 'paratha-junction')!.id;
+  const menu = await read<{ id: string; name: string }[]>(admin, `/manage/${rid}/menu`);
   const lassi = menu.find((i) => i.name === 'Sweet lassi')!;
-  await admin.request.patch(`/api/v1/staff/restaurants/${rid}/menu/${lassi.id}`, { headers: { Origin: ORIGIN }, data: { price: 9000 } });
+  const res = await admin.request.patch(`/api/v1/manage/${rid}/menu/${lassi.id}`, { headers: { Origin: ORIGIN }, data: { price: 9000 } });
+  expect(res.status()).toBe(200);
 
-  await page.getByRole('button', { name: 'Place order' }).click();
+  await bookButton(page).click();
   await expect(page.getByRole('alert')).toContainText('price has changed');
-  await expect(page.getByText('₹94.50')).toBeVisible();
-  await page.getByRole('button', { name: 'Place order' }).click();
-  await expect(heading(page, /^Order /)).toBeVisible();
+  await expect(total).toHaveText('₹94.50');
+  expect(before).not.toBe('₹94.50');
+  await bookButton(page).click();
+  await expect(heading(page, 'Paratha Junction')).toBeVisible();
 });
 
-test('a lost reply and an impatient double click still make one order', async ({ page }) => {
+test('a lost reply and an impatient double click still make one booking', async ({ page }) => {
   await newCustomer(page);
-  await fillTicket(page, 'paratha-junction', 'Rajma chawal');
-  await pickTime(page, 12);
+  await plan(page, 'paratha-junction', 'Rajma chawal', 1);
   let dropped = false;
-  await page.route('**/api/v1/orders', async (route) => {
+  await page.route('**/api/v1/bookings', async (route) => {
     if (route.request().method() !== 'POST' || dropped) return route.continue();
     dropped = true;
     await route.fetch(); // The server receives it...
     await route.abort(); // ...but the browser never hears back.
   });
-  await page.getByRole('button', { name: 'Place order' }).click();
+  await bookButton(page).click();
   await expect(page.getByRole('alert')).toContainText('could not reach the server');
-  await page.getByRole('button', { name: 'Place order' }).dblclick();
-  await expect(heading(page, /^Order /)).toBeVisible();
-  const { meta } = await (await page.request.get('/api/v1/orders')).json();
+  await bookButton(page).dblclick();
+  await expect(heading(page, 'Paratha Junction')).toBeVisible();
+  const { meta } = await (await page.request.get('/api/v1/bookings')).json();
   expect(meta.total).toBe(1);
 });
 
 test('offline, outage and expired sessions explain themselves', async ({ page, context }) => {
   await newCustomer(page);
-  await fillTicket(page, 'paratha-junction', 'Gobi paratha');
-  await pickTime(page, 14);
+  await plan(page, 'paratha-junction', 'Gobi paratha', 2);
   await context.setOffline(true);
-  await page.getByRole('button', { name: 'Place order' }).click();
+  await bookButton(page).click();
   await expect(page.getByRole('alert')).toContainText('You are offline');
   await context.setOffline(false);
   await context.clearCookies();
-  await page.getByRole('button', { name: 'Place order' }).click();
-  await expect(page.getByRole('link', { name: 'Sign in to order' })).toBeVisible();
+  await bookButton(page).click();
+  await expect(page.getByRole('link', { name: 'Sign in to book' })).toBeVisible();
 
   await page.route('**/api/v1/restaurants?**', (route) =>
     route.fulfill({
@@ -137,13 +134,14 @@ test('offline, outage and expired sessions explain themselves', async ({ page, c
   await expect(page.getByRole('link', { name: /Udaya/ })).toBeVisible();
 });
 
-test('one customer cannot open another’s order', async ({ page, browser }) => {
+test('one guest cannot open another’s booking', async ({ page, browser }) => {
   await newCustomer(page);
-  await order(page, 'paratha-junction', 'Chole kulche', 16);
+  await bookTable(page, 'paratha-junction', 'Chole kulche', 3);
   const other = await (await browser.newContext()).newPage();
   await newCustomer(other);
   await other.goto(page.url());
-  await expect(heading(other, 'Order not found')).toBeVisible();
+  await expect(other.getByRole('alert')).toBeVisible();
+  await expect(other.getByText('Chole kulche')).toHaveCount(0);
 });
 
 test('profile and password can be changed', async ({ page }) => {
@@ -161,5 +159,5 @@ test('profile and password can be changed', async ({ page }) => {
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Password').fill('a different password');
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('link', { name: 'My orders' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'My bookings' })).toBeVisible();
 });

@@ -34,28 +34,38 @@ export function createAuthService(database: Database) {
     return { token, expiresAt };
   }
 
+  async function prepareUser(input: RegisterInput, role: UserDoc['role'], restaurantIds: ObjectId[]): Promise<UserDoc> {
+    const now = new Date();
+    return {
+      _id: new ObjectId(),
+      name: input.name,
+      email: input.email,
+      phone: input.phone,
+      passwordHash: await hashPassword(input.password),
+      role,
+      restaurantIds,
+      blocked: false,
+      isSample: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+  const explainDuplicate = (error: unknown) =>
+    isDuplicate(error)
+      ? new AppError(409, 'EMAIL_TAKEN', 'An account with this email already exists. Sign in instead.', { email: 'Already registered' })
+      : error;
+
   return {
+    openSession,
+    prepareUser,
+    explainDuplicate,
+
     async register(input: RegisterInput) {
-      const now = new Date();
-      const user: UserDoc = {
-        _id: new ObjectId(),
-        name: input.name,
-        email: input.email,
-        phone: input.phone,
-        passwordHash: await hashPassword(input.password),
-        role: 'customer',
-        restaurantIds: [],
-        isSample: false,
-        createdAt: now,
-        updatedAt: now,
-      };
+      const user = await prepareUser(input, 'customer', []);
       try {
         await users.insertOne(user);
       } catch (error) {
-        if (isDuplicate(error)) {
-          throw new AppError(409, 'EMAIL_TAKEN', 'An account with this email already exists. Sign in instead.', { email: 'Already registered' });
-        }
-        throw error;
+        throw explainDuplicate(error);
       }
       return { user, session: await openSession(user._id) };
     },
@@ -64,6 +74,7 @@ export function createAuthService(database: Database) {
       const user = await users.findOne({ email: input.email });
       const matches = await verify(user?.passwordHash ?? (await decoy), input.password);
       if (!user || !matches) throw new AppError(401, 'INVALID_CREDENTIALS', 'That email and password do not match.');
+      if (user.blocked) throw new AppError(403, 'BLOCKED', 'This account has been blocked. Contact PreOrderFood for help.');
       return { user, session: await openSession(user._id) };
     },
 
@@ -74,7 +85,7 @@ export function createAuthService(database: Database) {
     async userForToken(token: string): Promise<UserDoc | null> {
       // The TTL index deletes lazily, so expiry is checked here as well.
       const session = await sessions.findOne({ _id: hashToken(token), expiresAt: { $gt: new Date() } });
-      return session ? users.findOne({ _id: session.userId }) : null;
+      return session ? users.findOne({ _id: session.userId, blocked: false }) : null;
     },
 
     async updateProfile(user: UserDoc, input: ProfileInput) {

@@ -29,6 +29,10 @@ describe('database trouble', () => {
         TRUST_PROXY_HOPS: 0,
         MONGODB_URI: 'mongodb://x',
         MONGODB_DB: 'x',
+        PUBLIC_URL: '',
+        SMTP_URL: '',
+        MAIL_FROM: '',
+        ADMIN_EMAIL: '',
       },
       database: collectionsOf(client, 'x'),
       logger: pino({ level: 'silent' }),
@@ -51,6 +55,10 @@ describe('database trouble', () => {
         TRUST_PROXY_HOPS: 0,
         MONGODB_URI: 'mongodb://x',
         MONGODB_DB: 'x',
+        PUBLIC_URL: '',
+        SMTP_URL: '',
+        MAIL_FROM: '',
+        ADMIN_EMAIL: '',
       },
       database: w.database,
       logger: pino({ level: 'silent' }),
@@ -73,12 +81,12 @@ describe('database trouble', () => {
         giveBack: async () => {},
       },
     });
-    const r = await failing.kitchen();
+    const r = await failing.restaurant();
     const dish = await failing.item(r, { stock: 2 });
     const { http } = await failing.signUp();
-    expect((await failing.place(http, failing.orderBody(r, [[dish, 1]]))).status).toBe(503);
+    expect((await failing.book(http, failing.bookingBody(r, [[dish, 1]]))).status).toBe(503);
     expect((await failing.database.menuItems.findOne({ _id: dish._id }))!.stock).toBe(2);
-    expect(await failing.database.orders.countDocuments()).toBe(0);
+    expect(await failing.database.bookings.countDocuments()).toBe(0);
     await failing.close();
   });
 });
@@ -86,20 +94,20 @@ describe('database trouble', () => {
 describe('stored data', () => {
   it('is protected by validators and unique indexes, and setup can run again', async () => {
     await ensureSchema(w.database);
-    const r = await w.kitchen();
+    const r = await w.restaurant();
     const dish = await w.item(r);
     await expect(w.database.menuItems.updateOne({ _id: dish._id }, { $set: { price: -5 } })).rejects.toThrow(/validation/i);
     await expect(w.database.menuItems.updateOne({ _id: dish._id }, { $set: { surprise: 1 } as never })).rejects.toThrow(/validation/i);
-    await expect(w.kitchen({ slug: r.slug })).rejects.toThrow(/duplicate/i);
+    await expect(w.restaurant({ slug: r.slug })).rejects.toThrow(/duplicate/i);
   });
   it('answers the busiest queries from indexes', async () => {
-    const r = await w.kitchen();
+    const r = await w.restaurant();
     const plans = await Promise.all([
-      w.database.orders
-        .find({ restaurantId: r._id, status: { $in: ['placed'] } })
-        .sort({ pickupAt: 1 })
+      w.database.bookings
+        .find({ restaurantId: r._id, status: { $in: ['requested'] } })
+        .sort({ arrivalAt: 1 })
         .explain(),
-      w.database.orders.find({ customerId: r._id }).sort({ createdAt: -1 }).explain(),
+      w.database.bookings.find({ guestId: r._id }).sort({ arrivalAt: -1 }).explain(),
       w.database.menuItems.find({ restaurantId: r._id, archived: false }).explain(),
     ]);
     for (const plan of plans) expect(JSON.stringify(plan.queryPlanner.winningPlan)).toMatch(/IXSCAN/);

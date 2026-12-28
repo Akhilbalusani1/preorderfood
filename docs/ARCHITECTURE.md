@@ -1,101 +1,96 @@
 # Architecture
 
 ```
- Browser
-   │  same origin, HttpOnly session cookie
+ Browser (React 19)
+   │  same origin, HttpOnly session cookie; one event stream for live updates
    ▼
- Express 5 (Node 22) ── serves the built React app and /api/v1
+ Node.js 22 + Express 5 ── serves the built interface, photos and /api/v1 ──▶ mail server (optional)
    │   routes → services → collections
    ▼
- MongoDB replica set (preorderfood_v2)
+ MongoDB replica set (preorderfood_dinein)
 ```
 
-In development Vite serves the interface on :5173 and proxies `/api` to Express on :4000, so the browser still sees one origin.
+In development Vite serves the interface on :5173 and passes `/api` to Express on :4000, so the browser still sees one origin.
 
 ## Layout
 
 | Path | Responsibility |
 |---|---|
-| `shared/src` | Request schemas, response types, money and order-state rules used by both sides |
-| `server/src/http` | Express app, middleware, routes. Thin: parse, authorise, call a service, respond |
-| `server/src/services` | Business rules and transactions |
+| `shared/src` | Request schemas, response types, money and booking rules used by both sides |
+| `server/src/http` | Express app, middleware, routes, event stream. Thin: parse, authorise, call a service, respond |
+| `server/src/services` | Business rules and transactions. `seats.ts` holds and frees seats, `slots.ts` decides which times exist |
+| `server/src/mail` | Stores each email, then delivers it when a mail account is set |
 | `server/src/db` | Connection, collection types, validators, indexes |
-| `server/src/payments` | `DepositGateway` boundary with the only implementation, a simulator |
-| `web/src/api` | Fetch client and query hooks. Components never call `fetch` |
-| `web/src/pages`, `components` | Presentation |
+| `server/src/payments` | `DepositGateway` boundary; the only implementation is a simulator |
+| `web/src/api` | Fetch client, query hooks and live updates. Components never call `fetch` |
+| `web/src/pages`, `components` | Interface. `Convergence.tsx` draws the guest and the kitchen meeting at the table |
 
 ## Decisions
 
-**TypeScript end to end, replacing FastAPI and Create React App.** The persistence layer, authentication and every route had
-to be replaced anyway: only about 600 lines of Python existed and order placement had never worked. One language lets the
-validation schemas, money rules and state machine be shared rather than written twice, and leaves one toolchain to install.
-Keeping FastAPI with PyMongo was viable; it lost because of the duplicated contract. Next.js was rejected because the app needs a
-long-lived API with transactions and does not need server rendering. Microservices, queues and Redis solve problems this does not have.
+**Node.js and TypeScript on both sides.** Validation, money and booking rules are written once in `shared`.
 
-**Vite instead of Create React App.** CRA is deprecated and accounted for most of the 74 audit findings.
+**MongoDB driver, not Mongoose.** Correctness here depends on conditional updates and transactions, which the driver expresses directly.
 
-**Official MongoDB driver instead of Mongoose.** Correctness here depends on conditional updates and transactions, which the driver
-expresses directly. Zod validates requests and MongoDB `$jsonSchema` validators guard the stored shape.
+**Seats are counted in quarter-hours.** A booking adds its party to each of the six blocks its 90 minutes cover, only where
+`taken + party <= seats`. One full block rolls the whole booking back, so two parties cannot win the last seats.
 
-**Server-side sessions instead of JWTs.** A random 256-bit token sits in an HttpOnly cookie and only its SHA-256 hash is stored.
-Signing out, changing a password or changing a role takes effect at once.
+**Server-sent events, not WebSockets.** Updates only travel from server to browser; everything a person does is an ordinary request.
+An event says what changed, never the content, so the browser fetches it again under the usual access checks. If the stream drops, pages
+still refresh by polling.
 
-**The cart stays in the browser.** It holds only item ids and quantities plus display text, survives refresh and sign-in, and is
-re-priced by the server. A `carts` collection would add writes without adding correctness.
+**Email is stored first, sent after.** A slow or broken mail server cannot fail a sign-up, and the admin can see and resend what was not delivered.
 
-**One time zone.** The product is India-only, so slots use a fixed UTC+05:30 offset. Supporting other countries means
-storing a zone per kitchen and handling daylight saving in `slots.ts`.
+**Uploaded photos live in MongoDB**, shrunk in the browser first. That keeps one thing to back up. Many restaurants would justify object storage.
+
+**Motion for animation, plain CSS for style.** Page changes use the browser's own view transitions. Everything is still for people who ask for reduced motion.
+
+**One time zone.** India only, so a fixed UTC+05:30 offset is exact.
 
 ## Data model
 
 | Collection | Holds | Indexes beyond `_id` |
 |---|---|---|
-| `users` | Name, unique email, phone, Argon2id hash, role, `restaurantIds` for staff | `email` unique; `restaurantIds` |
-| `sessions` | Hashed token as `_id`, user, expiry | `userId`; TTL on `expiresAt` |
-| `restaurants` | Profile, seven days of hours, lead time, capacity, tax rate, flags | `slug` unique; `active, name` |
-| `menu_items` | Kitchen reference, section, price in paise, availability, portions left | `restaurantId, archived, section, name` |
-| `pickup_slots` | One counter per kitchen and start time | TTL 7 days after `startsAt` |
-| `orders` | Customer and kitchen snapshots, embedded line snapshots, bill, status and history | `number` unique; `customerId, idempotencyKey` unique; `customerId, createdAt`; `restaurantId, pickupAt`; `restaurantId, status, pickupAt` |
-| `audit_events` | Who changed what in kitchens, menus, staff and orders | `at` |
+| `users` | Name, email, phone, Argon2id hash, role, `restaurantIds`, blocked | `email` unique; `restaurantIds`; `createdAt` |
+| `sessions` | Hashed token as `_id`, user, expiry | `userId`; removed at `expiresAt` |
+| `restaurants` | Details, review status and note, visible, hours, holidays, seats, cooking time, tax | `slug` unique; `status, visible, name` |
+| `menu_items` | Restaurant, section, price in paise, photo, availability, portions left | `restaurantId, archived, section, name` |
+| `seat_blocks` | Seats taken per restaurant and quarter-hour | removed 7 days after `startsAt` |
+| `bookings` | Guest and restaurant snapshots, party, arrival, cooking time, lines, bill, status, history, requested time | `number` unique; `guestId, idempotencyKey` unique; `guestId, arrivalAt`; `restaurantId, arrivalAt`; `restaurantId, status, arrivalAt`; `arrivalAt` |
+| `messages` | Booking, sender, text, time | `bookingId, at` |
+| `photos` | Uploaded images | `restaurantId` |
+| `emails` | Every email and whether it was sent | `at` |
+| `audit_events` | Who changed what | `at` |
 
-Menu items are separate from kitchens because they are updated individually and need atomic stock changes. Order lines are
-embedded because they are an immutable receipt: later menu edits cannot alter them. Items are archived, never deleted.
-
-### Placing an order
-
-One transaction: take a place in the slot (`booked < capacity`), take portions (`stock >= quantity`, still available),
-insert the order. If any condition fails everything rolls back. Two customers after the last portion therefore cannot both win,
-and the unique `customerId + idempotencyKey` index stops double submission even when requests race.
+Booking lines are copies, so later menu edits cannot alter a receipt. Dishes are archived, never deleted.
 
 ## API
 
-All under `/api/v1`. Success is `{ "data": …, "meta"?: { page, pageSize, total } }`.
-Failure is `{ "error": { code, message, fields?, requestId } }`.
+All under `/api/v1`. Success is `{ "data": …, "meta"?: … }`. Failure is `{ "error": { code, message, fields?, requestId } }`.
 
 | Area | Endpoints |
 |---|---|
-| Health (outside `/v1`) | `GET /api/health/live`, `GET /api/health/ready` |
-| Auth | `POST /auth/register`, `/auth/login`, `/auth/logout`, `/auth/password`; `GET`, `PATCH /auth/me` |
-| Browse | `GET /restaurants`, `/restaurants/:slug`, `/restaurants/:slug/slots?date=` |
-| Orders | `POST /orders/quote`, `POST /orders` (needs `Idempotency-Key`), `GET /orders`, `GET /orders/:id`, `POST /orders/:id/cancel` |
-| Staff | under `/staff/restaurants`: `GET /`, `GET`, `PATCH /:rid`, `GET /:rid/orders`, `POST /:rid/orders/:id/status`, `GET`, `POST /:rid/menu`, `PATCH`, `DELETE /:rid/menu/:itemId` |
-| Admin | `GET`, `POST /admin/restaurants`, `PATCH /admin/restaurants/:rid`, `GET`, `POST /admin/restaurants/:rid/staff`, `DELETE /admin/restaurants/:rid/staff/:userId`, `GET /admin/activity` |
+| Health (outside `/v1`) | `GET /api/health/live`, `/api/health/ready` |
+| Accounts | `POST /auth/register`, `/auth/join`, `/auth/login`, `/auth/logout`, `/auth/password`; `GET`, `PATCH /auth/me` |
+| Browse | `GET /restaurants`, `/restaurants/:slug`, `/restaurants/:slug/slots?date=&party=`, `/photos/:id` |
+| Live | `GET /live` (event stream) |
+| Guest | `POST /bookings/quote`, `POST /bookings` (needs `Idempotency-Key`), `GET /bookings`, `/bookings/:id`; `POST /bookings/:id/cancel`, `/time`, `/read`; `GET`, `POST /bookings/:id/messages` |
+| Restaurant | `GET /manage`; under `/manage/:rid`: `GET`, `PATCH`; `POST /resubmit`, `/photos`, `/broadcast`; `GET /bookings`; `POST /bookings/:id/status`, `/time`, `/read`; `GET`, `POST /bookings/:id/messages`; `GET`, `POST /menu`; `PATCH`, `DELETE /menu/:itemId` |
+| Admin | under `/admin`: `GET /overview`, `/restaurants`, `/bookings`, `/accounts`, `/emails`, `/activity`; `PATCH /restaurants/:rid`; `POST /restaurants/:rid/review`, `/people`; `DELETE /restaurants/:rid/people/:userId`; `PATCH /accounts/:userId`; `POST /emails/:id/resend` |
 
-Status codes: 400 malformed, 401 not signed in, 403 not allowed, 404 not found (also used for other people's orders so their
-existence is not revealed), 409 conflict with current state, 422 failed validation, 429 rate limited, 503 database unavailable.
+Status codes: 400 malformed, 401 not signed in, 403 not allowed, 404 not found (also for other people's bookings, so their existence is
+not revealed), 409 conflict with current state, 422 failed validation, 429 too many requests, 503 database unavailable.
 
-## Security model
+## Security
 
-- Passwords: Argon2id, 19 MiB, 2 passes. Unknown emails still cost one hash, so timing does not reveal accounts.
+- Passwords: Argon2id. Unknown emails cost one hash too, so timing does not reveal accounts.
 - Cookie: HttpOnly, SameSite=Lax, Secure and `__Host-` prefixed in production. No token is readable by scripts.
-- CSRF: every state-changing request must carry an allowed `Origin` and a JSON body. No CORS headers are sent at all, so other sites cannot read responses.
-- Authorisation: role from the database on each request, plus a per-kitchen check for staff and an owner filter for customers.
-- Input: strict Zod schemas reject unknown fields, which blocks mass assignment. Identifiers are parsed before use, which blocks operator injection.
-- Limits: 32 KB bodies, 10-second database operations, global and sign-in rate limits. Helmet headers with a strict content security policy.
-- Logs: JSON with request ids. Cookies, passwords and bodies are never logged.
+- Cross-site requests: every change must carry an allowed `Origin`. No CORS headers are sent.
+- Access: role and blocked state are read from the database on every request, with a check per restaurant and per booking.
+- Input: strict schemas refuse unknown fields; identifiers are parsed before use. Uploads must really be JPEG, PNG or WebP and under 2 MB.
+- Limits: sign-in, sign-up, booking, messages and uploads each have their own rate limit.
+- Pages carry a strict content security policy. Logs never hold cookies, passwords, message text or bodies.
 
-Rate-limit counters live in process memory, so they are correct for one instance. Running several needs a shared store.
+## One instance only, for now
 
-## Deployment topology
-
-One Node web service serving both the interface and API, and one MongoDB Atlas replica set. See [DEPLOYMENT.md](DEPLOYMENT.md). Nothing is deployed.
+Rate limits and live updates live in the memory of one process. With several, a guest connected to one would miss live updates from another
+(polling would still catch up). Running more than one needs a shared store such as Redis, or MongoDB change streams.

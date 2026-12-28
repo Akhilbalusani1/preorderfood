@@ -83,24 +83,22 @@ try {
     await bootstrap.db('admin').command({ createUser: 'root', pwd: rootPassword, roles: ['root'] });
     await bootstrap.close();
 
-    const admin = await connect(true);
-    const db = admin.db(dbName);
+    writeFileSync(marker, new Date().toISOString());
+  }
+  const admin = await connect(true);
+  await untilPrimary(admin);
+  // Also runs when .env names a new database: each one gets its own user, limited to it.
+  const db = admin.db(dbName);
+  const user = decodeURIComponent(appUri.username);
+  if ((await db.command({ usersInfo: user })).users.length === 0) {
     // Least privilege: this one database only, plus collMod so validators can evolve.
     await db.command({
       createRole: 'preorderApp',
       privileges: [{ resource: { db: dbName, collection: '' }, actions: ['collMod'] }],
       roles: [{ role: 'readWrite', db: dbName }],
     });
-    await db.command({
-      createUser: decodeURIComponent(appUri.username),
-      pwd: decodeURIComponent(appUri.password),
-      roles: ['preorderApp'],
-    });
-    await admin.close();
-    writeFileSync(marker, new Date().toISOString());
+    await db.command({ createUser: user, pwd: decodeURIComponent(appUri.password), roles: ['preorderApp'] });
   }
-  const admin = await connect(true);
-  await untilPrimary(admin);
   const { version } = await admin.db('admin').command({ buildInfo: 1 });
   await admin.close();
   console.log(`MongoDB ${version} ready on 127.0.0.1:${port} (database ${dbName}). Ctrl+C stops it.`);

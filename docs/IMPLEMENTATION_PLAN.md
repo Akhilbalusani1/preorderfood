@@ -9,4 +9,8 @@ A box is ticked only when its acceptance check has been run. Evidence is in [REL
 - [x] **C. Kitchen and admin:** full status path works; staff cannot touch another kitchen; admin can add a kitchen and assign staff
 - [x] **C. Interface:** works at 360, 768, 1280 and 1920 px; keyboard only; reduced motion; every state has a message
 - [x] **D. Verification:** unit, integration, security, browser and accessibility suites, lint, types, build and audit pass from a clean clone
+- [x] **F. Dine-in:** seats and food in one booking; last seats cannot be sold twice; a new time needs agreement and free seats
+- [x] **F. Contact:** chat and live updates both ways without reloading
+- [x] **F. Restaurants:** sign up, email to admin, accept, correct, decline, resubmit, suspend; dishes, prices, hours, holidays, visibility
+- [x] **F. New look:** photos with credits, page and booking animation, phone layout, accessibility checks on every page
 - [x] **E. Demonstration:** app running locally, change report delivered, **no deployment**

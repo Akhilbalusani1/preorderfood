@@ -1,8 +1,8 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 export const PASSWORD = 'e2e-only-password';
 export const ORIGIN = 'http://localhost:4100';
-const unique = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+export const unique = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
 export const heading = (page: Page, name: string | RegExp) => page.getByRole('heading', { level: 1, name });
 
@@ -16,15 +16,14 @@ export function watchConsole(page: Page) {
   return () => expect(problems).toEqual([]);
 }
 
-export async function signIn(page: Page, who: 'customer' | 'staff' | 'admin') {
-  await page.goto('/sign-in');
-  await page.getByLabel('Email').fill(`${who}@demo.example`);
-  await page.getByLabel('Password').fill(PASSWORD);
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('link', { name: 'Account', exact: true })).toBeVisible();
+/** Signs in through the API, for tests that are not about the sign-in form. */
+export async function signIn(page: Page, who: 'customer' | 'owner' | 'admin') {
+  const res = await page.request.post('/api/v1/auth/login', {
+    headers: { Origin: ORIGIN },
+    data: { email: `${who}@demo.example`, password: PASSWORD },
+  });
+  expect(res.status()).toBe(200);
 }
-
-/** Creates a customer through the API, for tests that are not about registration. */
 export async function newCustomer(page: Page, name = 'Test Person') {
   const email = `${unique()}@example.com`;
   const res = await page.request.post('/api/v1/auth/register', {
@@ -35,22 +34,40 @@ export async function newCustomer(page: Page, name = 'Test Person') {
   return email;
 }
 
-export async function fillTicket(page: Page, slug: string, dish: string) {
-  await page.goto(`/k/${slug}`);
-  await page.getByRole('button', { name: `Add ${dish}`, exact: true }).click();
-  await page.goto('/checkout');
+/** Browsers ignore clicks while one page turns into the next, about a third of a second. */
+export const arrived = (page: Page) =>
+  page.waitForFunction(
+    () => !document.getAnimations().some((a) => (a.effect as KeyframeEffect | null)?.pseudoElement?.startsWith('::view-transition')),
+  );
+
+/** Picks an evening time tomorrow, so tests pass at any hour of the day. */
+export async function pickTime(scope: Page | Locator, index = 0) {
+  await scope.getByRole('radio', { name: 'Tomorrow' }).check({ force: true });
+  await scope.getByRole('radio', { name: 'Evening' }).check({ force: true });
+  await scope.locator('.slots input').nth(index).check({ force: true });
 }
-/** Picks a late slot tomorrow so tests pass at any hour and do not compete for early ones. */
-export async function pickTime(page: Page, index = 8) {
-  await page.getByRole('radio', { name: 'Tomorrow' }).check();
-  await page.locator('.slots input').nth(index).check();
-}
-export async function order(page: Page, slug: string, dish: string, index?: number) {
-  await fillTicket(page, slug, dish);
+/** Chooses a time and one dish on a restaurant's page, then opens the review page. */
+export async function plan(page: Page, slug: string, dish: string, index?: number) {
+  await page.goto(`/r/${slug}`);
   await pickTime(page, index);
-  await page.getByRole('button', { name: 'Place order' }).click();
-  await expect(heading(page, /^Order /)).toBeVisible();
-  return (await heading(page, /^Order /).textContent())!.replace('Order ', '');
+  await page.getByRole('button', { name: `Add ${dish}`, exact: true }).click();
+  await page.getByRole('link', { name: 'Review booking' }).click();
+  await expect(heading(page, 'Review your booking')).toBeVisible();
+}
+export const bookButton = (page: Page) => page.getByRole('button', { name: 'Book table and food' });
+export async function bookTable(page: Page, slug: string, dish: string, index?: number) {
+  await plan(page, slug, dish, index);
+  await bookButton(page).click();
+  const number = page.getByText(/^Booking [A-Z0-9]{3}-[A-Z0-9]{3}$/);
+  await expect(number).toBeVisible();
+  return (await number.textContent())!.replace('Booking ', '');
+}
+/** Opens the owner's dashboard for one of the demo restaurants. */
+export async function openDashboard(page: Page, restaurant: string) {
+  await signIn(page, 'owner');
+  await page.goto('/manage');
+  await page.getByLabel('Restaurant', { exact: true }).selectOption({ label: restaurant });
+  await expect(heading(page, restaurant)).toBeVisible();
 }
 
 /** Reads from the API as the person signed in on this page, failing loudly on an error reply. */

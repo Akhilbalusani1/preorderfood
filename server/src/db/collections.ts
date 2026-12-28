@@ -1,5 +1,5 @@
-import type { Bill, DayHours, DepositStatus, Diet, OrderStatus, Role } from '@pof/shared';
-import type { Collection, Db, MongoClient, ObjectId } from 'mongodb';
+import type { Bill, BookingStatus, DayHours, DepositStatus, Diet, Holiday, RestaurantStatus, Role } from '@pof/shared';
+import type { Binary, Collection, Db, MongoClient, ObjectId } from 'mongodb';
 
 export interface UserDoc {
   _id: ObjectId;
@@ -9,6 +9,7 @@ export interface UserDoc {
   passwordHash: string;
   role: Role;
   restaurantIds: ObjectId[];
+  blocked: boolean;
   isSample: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -29,13 +30,19 @@ export interface RestaurantDoc {
   address: string;
   phone: string;
   description: string;
+  photo: string;
+  licence: string;
   taxRateBps: number;
-  active: boolean;
-  acceptingOrders: boolean;
+  /** Decided by an admin. */
+  status: RestaurantStatus;
+  reviewNote: string;
+  /** Decided by the owner. Customers see a restaurant only when it is approved and visible. */
+  visible: boolean;
   hours: DayHours[];
-  leadMinutes: number;
+  holidays: Holiday[];
+  prepMinutes: number;
   daysAhead: number;
-  slotCapacity: number;
+  seats: number;
   isSample: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -48,6 +55,7 @@ export interface MenuItemDoc {
   section: string;
   price: number;
   diet: Diet;
+  photo: string;
   available: boolean;
   stock: number | null;
   archived: boolean;
@@ -55,14 +63,14 @@ export interface MenuItemDoc {
   createdAt: Date;
   updatedAt: Date;
 }
-/** `_id` is `<restaurantId>:<ISO start>`. */
-export interface PickupSlotDoc {
+/** Seats held during one quarter-hour. `_id` is `<restaurantId>:<ISO start>`. */
+export interface SeatBlockDoc {
   _id: string;
   restaurantId: ObjectId;
   startsAt: Date;
-  booked: number;
+  taken: number;
 }
-export interface OrderLineDoc {
+export interface BookingLineDoc {
   itemId: ObjectId;
   name: string;
   unitPrice: number;
@@ -70,26 +78,55 @@ export interface OrderLineDoc {
   lineTotal: number;
   stockTaken: boolean;
 }
-export interface OrderDoc {
+export interface BookingDoc {
   _id: ObjectId;
   number: string;
-  customerId: ObjectId;
-  customer: { name: string; phone: string };
+  guestId: ObjectId;
+  guest: { name: string; phone: string };
   restaurantId: ObjectId;
-  restaurant: { slug: string; name: string; address: string; phone: string };
-  lines: OrderLineDoc[];
+  restaurant: { slug: string; name: string; address: string; phone: string; photo: string };
+  party: number;
+  arrivalAt: Date;
+  prepMinutes: number;
+  requestedArrivalAt: Date | null;
+  lines: BookingLineDoc[];
   bill: Bill;
   depositStatus: DepositStatus;
   depositReference: string;
-  pickupAt: Date;
   note: string;
-  status: OrderStatus;
-  history: { status: OrderStatus; at: Date; by: 'customer' | 'kitchen'; reason?: string }[];
+  status: BookingStatus;
+  history: { status: BookingStatus; at: Date; by: 'guest' | 'restaurant'; reason?: string }[];
+  /** Messages each side has not opened yet. */
+  unread: { guest: number; restaurant: number };
   idempotencyKey: string;
   requestHash: string;
   isSample: boolean;
   createdAt: Date;
   updatedAt: Date;
+}
+export interface MessageDoc {
+  _id: ObjectId;
+  bookingId: ObjectId;
+  at: Date;
+  from: 'guest' | 'restaurant' | 'system';
+  author: string;
+  text: string;
+}
+export interface PhotoDoc {
+  _id: ObjectId;
+  restaurantId: ObjectId;
+  type: string;
+  data: Binary;
+  createdAt: Date;
+}
+/** Every email is stored before it is sent, so none is lost and the demo can show them. */
+export interface EmailDoc {
+  _id: ObjectId;
+  at: Date;
+  to: string;
+  subject: string;
+  body: string;
+  state: 'sent' | 'kept' | 'failed' | 'sending';
 }
 export interface AuditDoc {
   _id: ObjectId;
@@ -108,7 +145,10 @@ export interface Database {
   sessions: Collection<SessionDoc>;
   restaurants: Collection<RestaurantDoc>;
   menuItems: Collection<MenuItemDoc>;
-  slots: Collection<PickupSlotDoc>;
-  orders: Collection<OrderDoc>;
+  seatBlocks: Collection<SeatBlockDoc>;
+  bookings: Collection<BookingDoc>;
+  messages: Collection<MessageDoc>;
+  photos: Collection<PhotoDoc>;
+  emails: Collection<EmailDoc>;
   audit: Collection<AuditDoc>;
 }

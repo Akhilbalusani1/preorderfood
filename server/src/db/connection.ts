@@ -1,6 +1,18 @@
 import { MongoClient } from 'mongodb';
 import type { Config } from '../config.ts';
-import type { AuditDoc, Database, MenuItemDoc, OrderDoc, PickupSlotDoc, RestaurantDoc, SessionDoc, UserDoc } from './collections.ts';
+import type {
+  AuditDoc,
+  BookingDoc,
+  Database,
+  EmailDoc,
+  MenuItemDoc,
+  MessageDoc,
+  PhotoDoc,
+  RestaurantDoc,
+  SeatBlockDoc,
+  SessionDoc,
+  UserDoc,
+} from './collections.ts';
 
 export async function connectDatabase(config: Pick<Config, 'MONGODB_URI' | 'MONGODB_DB'>): Promise<Database> {
   const client = new MongoClient(config.MONGODB_URI, {
@@ -33,8 +45,11 @@ export function collectionsOf(client: MongoClient, name: string): Database {
     sessions: db.collection<SessionDoc>('sessions'),
     restaurants: db.collection<RestaurantDoc>('restaurants'),
     menuItems: db.collection<MenuItemDoc>('menu_items'),
-    slots: db.collection<PickupSlotDoc>('pickup_slots'),
-    orders: db.collection<OrderDoc>('orders'),
+    seatBlocks: db.collection<SeatBlockDoc>('seat_blocks'),
+    bookings: db.collection<BookingDoc>('bookings'),
+    messages: db.collection<MessageDoc>('messages'),
+    photos: db.collection<PhotoDoc>('photos'),
+    emails: db.collection<EmailDoc>('emails'),
     audit: db.collection<AuditDoc>('audit_events'),
   };
 }

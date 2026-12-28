@@ -1,13 +1,13 @@
-import type { Bill as BillType, DepositStatus, OrderLine } from '@pof/shared';
+import type { Bill as BillType, BookingLine, DepositStatus } from '@pof/shared';
 import { rupees } from '../lib/format.ts';
 
 const DEPOSIT: Record<DepositStatus, string> = {
-  simulated_paid: 'Deposit, simulated',
-  simulated_returned: 'Deposit returned, simulated',
-  simulated_kept: 'Deposit kept by the kitchen, simulated',
+  simulated_paid: 'Advance, simulated',
+  simulated_returned: 'Advance returned, simulated',
+  simulated_kept: 'Advance kept by the restaurant, simulated',
 };
 
-export const BillLines = ({ lines }: { lines: OrderLine[] }) => (
+export const BillLines = ({ lines }: { lines: BookingLine[] }) => (
   <ul className="bill-lines">
     {lines.map((line) => (
       <li key={line.itemId}>
@@ -41,7 +41,7 @@ export function Bill({ bill, deposit = 'simulated_paid' }: { bill: BillType; dep
       </div>
       {!settled && (
         <div>
-          <dt>Due at the counter</dt>
+          <dt>Pay at the table</dt>
           <dd>{rupees(bill.balance)}</dd>
         </div>
       )}

@@ -2,15 +2,15 @@ import { useState, type FormEvent } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
 import { fieldsOf } from '../api/client.ts';
 import { useChangePassword, useLogin, useLogout, useMe, useRegister, useUpdateProfile } from '../api/hooks.ts';
-import { Field, PageTitle, Problem } from '../components/ui.tsx';
+import { Field, PageTitle, Photo, Problem } from '../components/ui.tsx';
 import { EMPTY, setCart } from '../lib/cart.ts';
 import { safeNext } from '../lib/format.ts';
 
-const valuesOf = (event: FormEvent<HTMLFormElement>) => {
+export const valuesOf = (event: FormEvent<HTMLFormElement>) => {
   event.preventDefault();
   return Object.fromEntries(new FormData(event.currentTarget)) as Record<string, string>;
 };
-const homeFor = (role?: string) => (role === 'admin' ? '/admin' : role === 'staff' ? '/kitchen' : '/');
+const homeFor = (role?: string) => (role === 'admin' ? '/admin' : role === 'restaurant' ? '/manage' : '/');
 
 export function SignIn({ mode }: { mode: 'sign-in' | 'register' }) {
   const [params] = useSearchParams();
@@ -25,57 +25,63 @@ export function SignIn({ mode }: { mode: 'sign-in' | 'register' }) {
   if (me) return <Navigate to={next ?? homeFor(me.role)} replace />;
 
   return (
-    <div className="narrow">
-      <PageTitle title={joining ? 'Create an account' : 'Sign in'} />
-      {next === '/checkout' && <p>Your ticket is saved. {joining ? 'Create an account' : 'Sign in'} to place the order.</p>}
-      <form
-        key={mode}
-        onSubmit={(event) => {
-          const { name = '', email = '', phone = '', password = '' } = valuesOf(event);
-          if (joining) register.mutate({ name, email, phone, password });
-          else login.mutate({ email, password });
-        }}
-      >
-        {error && <Problem error={error} />}
-        {joining && <Field label="Name" name="name" autoComplete="name" required minLength={2} maxLength={80} error={fields.name} />}
-        <Field label="Email" name="email" type="email" autoComplete="email" required maxLength={254} error={fields.email} />
-        {joining && (
+    <div className="door">
+      <Photo src="/photos/hero.webp" name="" eager />
+      <div className="door-in">
+        <PageTitle title={joining ? 'Create an account' : 'Sign in'} />
+        {next === '/book' && <p>Your table and dishes are saved. {joining ? 'Create an account' : 'Sign in'} to book them.</p>}
+        <form
+          key={mode}
+          onSubmit={(event) => {
+            const { name = '', email = '', phone = '', password = '' } = valuesOf(event);
+            if (joining) register.mutate({ name, email, phone, password });
+            else login.mutate({ email, password });
+          }}
+        >
+          {error && <Problem error={error} />}
+          {joining && <Field label="Name" name="name" autoComplete="name" required minLength={2} maxLength={80} error={fields.name} />}
+          <Field label="Email" name="email" type="email" autoComplete="email" required maxLength={254} error={fields.email} />
+          {joining && (
+            <Field
+              label="Mobile number"
+              name="phone"
+              type="tel"
+              autoComplete="tel"
+              required
+              hint="The restaurant sees this, so they can call you about your booking."
+              error={fields.phone}
+            />
+          )}
           <Field
-            label="Mobile number"
-            name="phone"
-            type="tel"
-            autoComplete="tel"
+            label="Password"
+            name="password"
+            type="password"
+            autoComplete={joining ? 'new-password' : 'current-password'}
             required
-            hint="The kitchen sees this in case there is a problem with your order."
-            error={fields.phone}
+            minLength={joining ? 10 : 1}
+            maxLength={128}
+            hint={joining ? 'At least 10 characters. This demo cannot send reset emails, so keep it safe.' : undefined}
+            error={fields.password}
           />
-        )}
-        <Field
-          label="Password"
-          name="password"
-          type="password"
-          autoComplete={joining ? 'new-password' : 'current-password'}
-          required
-          minLength={joining ? 10 : 1}
-          maxLength={128}
-          hint={joining ? 'At least 10 characters. This demo cannot send reset emails, so keep it safe.' : undefined}
-          error={fields.password}
-        />
-        <button className="button button-wide" disabled={isPending}>
-          {isPending ? 'One moment…' : joining ? 'Create account' : 'Sign in'}
-        </button>
-      </form>
-      <p>
-        {joining ? (
-          <>
-            Already registered? <Link to={`/sign-in${query}`}>Sign in</Link>
-          </>
-        ) : (
-          <>
-            New here? <Link to={`/register${query}`}>Create an account</Link>
-          </>
-        )}
-      </p>
+          <button className="button button-wide" disabled={isPending}>
+            {isPending ? 'One moment…' : joining ? 'Create account' : 'Sign in'}
+          </button>
+        </form>
+        <p>
+          {joining ? (
+            <>
+              Already registered? <Link to={`/sign-in${query}`}>Sign in</Link>
+            </>
+          ) : (
+            <>
+              New here? <Link to={`/register${query}`}>Create an account</Link>
+            </>
+          )}
+        </p>
+        <p className="door-owner">
+          Run a restaurant? <Link to="/join">Add it here</Link>
+        </p>
+      </div>
     </div>
   );
 }

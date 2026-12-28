@@ -2,77 +2,65 @@
 
 ## The idea
 
-Order from a local kitchen before you leave, choose the quarter-hour you will arrive, put down 30% so the
-kitchen can start with confidence, and pay the rest at the counter. That concept (restaurant, menu, arrival
-time, 30% advance) comes from the original repository and is kept. Everything around it was rethought.
+You decide to eat at a restaurant half an hour away. Other apps only reserve the table. Here one booking holds the **table** and
+orders the **food**: you say when you will arrive, the kitchen cooks to that time, and the food is ready when you sit down. If plans
+change on either side, you and the restaurant talk inside the booking.
 
-**Value:** the customer does not queue; the kitchen knows what to cook and when.
+This is for eating in. There is no takeaway or delivery.
 
 ## People
 
-| Role | Goal | Can do |
-|---|---|---|
-| Visitor | See what is on and how soon | Browse kitchens, menus and pickup times without an account |
-| Customer | Food ready on arrival | Place, track and cancel their own orders; edit their profile |
-| Staff | Run the pass without surprises | Everything for the kitchens they are assigned to: orders, menu, hours, capacity |
-| Admin | Run the marketplace | Create and edit kitchens, assign staff, read the activity log. Can also act as staff for any kitchen |
+| Role | Can do |
+|---|---|
+| Visitor | Browse restaurants, menus and free tables without an account |
+| Customer | Book a table with food, follow it, chat, ask for another time, cancel |
+| Restaurant | Run its own bookings, dishes, prices, timings, holidays, seats, photos and visibility |
+| Admin | Accept, correct, decline, suspend and restore restaurants; see every booking, account, email and change; block accounts; open any restaurant's dashboard |
 
-Registration always creates a customer. Staff access is granted by an admin to an existing account.
-Only customers place orders.
+An account has one role. Registering makes a customer, signing up a restaurant makes a restaurant account, and no form can make an admin.
 
 ## Journeys
 
-1. **Order:** kitchens list (sorted by name, showing the next free pickup) → menu → ticket → sign in or
-   register if needed → pick a time → review the server's bill → place the order → live status page.
-2. **Kitchen:** new order appears → accept or decline → start preparing → ready → collected or no-show.
-3. **Keep the menu honest:** mark an item sold out, set portions left, change a price, pause ordering.
-4. **Admin:** create a kitchen → set its hours and capacity → assign a staff member.
+1. **Book:** choose a restaurant → number of people → arrival time → dishes → review → book → live progress page.
+2. **Serve:** the booking appears by itself → accept or decline → start cooking at the time shown → ready → seated → finished.
+3. **Change of plan:** the guest asks for a later or different time. It changes only if the restaurant agrees and seats are free.
+4. **Join:** a restaurant signs up → its details are emailed to the admin and shown under Requests → the owner prepares the menu while
+   waiting → the admin accepts, or declines with a reason → the owner is emailed. A declined restaurant can correct its details and send them again.
+5. **Emergency:** the owner turns off **Visible to customers**. The restaurant disappears at once and nobody new can book. Bookings already
+   made stay, and the owner is offered one message to all of those guests.
 
-## Business rules (all enforced on the server)
+## Rules (all enforced on the server)
 
-**Money.** Integers in paise. Line = unit price × quantity. Tax = subtotal × kitchen tax rate (5% by default),
-rounded to the nearest paisa. Total = subtotal + tax. Deposit = 30% of the total, rounded. Balance = total − deposit.
-The browser sends the total it displayed; if the server's total differs, the order is refused with `PRICE_CHANGED`
-and the customer reviews the new bill. The browser's figure is never used as a price.
+**Who is shown.** Customers see a restaurant only when it is approved and visible. Name, area, address and licence are locked for the owner
+once approved, because those are what the admin checked.
 
-**Availability.** An item can be ordered when it is not archived, is marked available, and has enough portions
-if a portion count is set. A blank count means unlimited. Placing an order takes portions; cancelling or declining returns them.
+**Seats.** A restaurant sets how many guests it can seat. A booking holds one seat per person for 90 minutes. An arrival time is offered
+only when the whole party fits for all 90 minutes. There are no numbered tables. At most 20 people per booking.
 
-**Limits.** One kitchen per order, 1–20 of an item, at most 30 different items.
+**Arrival times.** Every 15 minutes, India Standard Time, inside opening hours, at least the cooking time from now, no later than an hour
+before closing, never on a holiday, and no further ahead than the restaurant allows (7 days by default).
 
-**Pickup times.** All times are India Standard Time. Slots are 15 minutes. A slot is offered when it is inside opening hours,
-at least the kitchen's lead time away (30 minutes by default), no further ahead than its booking window (2 days by default),
-and has fewer active orders than its capacity (6 by default). A paused or inactive kitchen offers none.
+**Money.** Whole paise. Tax = food × the restaurant's rate. Advance = 30% of the total, the rest is paid at the table. If a price changed
+while the guest was reviewing, the booking is refused and the new bill is shown.
 
-**Duplicate protection.** Each checkout attempt carries an idempotency key. Repeating it returns the original order.
-Reusing the key for a different order is refused.
+**Food.** 1 to 20 of a dish, at most 30 different dishes, one restaurant per booking. Dishes with a portion count cannot be oversold.
 
-**Cancellation.** A customer can cancel while the order is `placed` or `accepted`, up to 30 minutes before pickup.
-The simulated deposit is then marked returned. Staff can decline a new order or cancel an accepted, preparing or ready one with a reason;
-the deposit is always marked returned. A no-show keeps the deposit.
+**Cancelling.** Guests can cancel until cooking starts and up to 30 minutes before arrival. A restaurant can decline or cancel with a reason.
+In both cases the simulated advance is returned. A guest who does not come loses it.
 
-### Order states
+**Chat.** Open from booking until 24 hours after the arrival time.
 
 ```
-placed ──▶ accepted ──▶ preparing ──▶ ready ──▶ collected
-  │            │             │           └────▶ no_show   (only after the pickup time)
-  ├─▶ declined │             │           │
-  └────────────┴─────────────┴───────────┴────▶ cancelled
+requested ──▶ confirmed ──▶ preparing ──▶ ready ──▶ seated ──▶ completed
+   │  │           │             │          │ └────▶ no_show  (only after the arrival time)
+   │  └▶ declined │             │          │
+   └──────────────┴─────────────┴──────────┴──────▶ cancelled
 ```
-
-`collected`, `no_show`, `declined` and `cancelled` are final. Any other move is refused with `INVALID_TRANSITION`.
-Simultaneous updates are resolved by the database: one wins, the other is told the order has changed.
-
-## Feature inventory
-
-Included: kitchen search and cuisine filter, menu with vegetarian marks and filter, persistent single-kitchen ticket, pickup
-picker, server-priced checkout, order tracking, history, cancellation, profile and password change, staff order board,
-menu management, kitchen settings, admin kitchens, staff assignment, activity log.
 
 ## Demo boundaries
 
-- **No money moves.** The deposit is simulated and every screen that mentions it says so. No card details are collected.
-- Seeded kitchens, menus and accounts are fictional and flagged `isSample` in the database.
-- There is no email or SMS. Status appears in the app, and there is no "forgot password" because it could not work honestly.
-- No real restaurant receives orders.
-- No food photographs are shown, because none would be of the actual (fictional) dishes.
+- **No money moves.** The advance is simulated and every screen that mentions it says so.
+- The sample restaurants, menus, phone numbers and accounts are fictional.
+- **Email is sent only when a mail account is set** in `.env`. Until then every email is kept under Admin > Emails.
+- Photos are openly licensed pictures of each kind of dish, not of these fictional restaurants. Credits are at `/credits`.
+- There is no SMS and no password recovery. Email addresses are not verified.

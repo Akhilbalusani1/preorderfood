@@ -23,9 +23,10 @@ export async function request<T>(path: string, { method = 'GET', body, headers }
   try {
     response = await fetch(`/api/v1${path}`, {
       method,
-      headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(15_000),
+      headers: { ...(body === undefined ? {} : { 'Content-Type': body instanceof Blob ? body.type : 'application/json' }), ...headers },
+      body: body === undefined || body instanceof Blob ? body : JSON.stringify(body),
+      // A photo may need longer on a slow connection.
+      signal: AbortSignal.timeout(body instanceof Blob ? 60_000 : 15_000),
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === 'TimeoutError')

@@ -1,16 +1,16 @@
 import {
   calculateBill,
-  canStaffMove,
-  customerCanCancel,
-  ORDER_STATUSES,
+  canRestaurantMove,
+  guestCanCancel,
+  BOOKING_STATUSES,
   phoneSchema,
-  placeOrderSchema,
+  createBookingSchema,
   registerSchema,
-  staffTransitions,
+  restaurantTransitions,
 } from '@pof/shared';
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.ts';
-import { isOffered, pickupDates, slotStarts } from '../src/services/slots.ts';
+import { isOffered, arrivalDates, arrivalTimes } from '../src/services/slots.ts';
 import { istTime, NOON } from './helpers.ts';
 
 describe('bill', () => {
@@ -33,45 +33,47 @@ describe('bill', () => {
   });
 });
 
-describe('order states', () => {
-  it('follows the kitchen path in order and never skips', () => {
-    expect(canStaffMove('placed', 'accepted')).toBe(true);
-    expect(canStaffMove('placed', 'ready')).toBe(false);
-    expect(canStaffMove('ready', 'preparing')).toBe(false);
+describe('booking states', () => {
+  it('follows the path in order and never skips', () => {
+    expect(canRestaurantMove('requested', 'confirmed')).toBe(true);
+    expect(canRestaurantMove('requested', 'ready')).toBe(false);
+    expect(canRestaurantMove('ready', 'preparing')).toBe(false);
   });
   it('has four final states', () => {
-    expect(ORDER_STATUSES.filter((s) => staffTransitions(s).length === 0)).toEqual(['collected', 'declined', 'cancelled', 'no_show']);
+    expect(BOOKING_STATUSES.filter((s) => restaurantTransitions(s).length === 0)).toEqual(['completed', 'declined', 'cancelled', 'no_show']);
   });
-  it('lets customers cancel until exactly 30 minutes before pickup', () => {
+  it('lets guests cancel until exactly 30 minutes before arrival', () => {
     const at = (minutes: number) => new Date(NOON.getTime() + minutes * 60_000);
-    expect(customerCanCancel('accepted', at(30), NOON)).toBe(true);
-    expect(customerCanCancel('accepted', at(29), NOON)).toBe(false);
-    expect(customerCanCancel('preparing', at(120), NOON)).toBe(false);
+    expect(guestCanCancel('confirmed', at(30), NOON)).toBe(true);
+    expect(guestCanCancel('confirmed', at(29), NOON)).toBe(false);
+    expect(guestCanCancel('preparing', at(120), NOON)).toBe(false);
   });
 });
 
-describe('pickup slots', () => {
+describe('arrival times', () => {
   const open = {
-    active: true,
-    acceptingOrders: true,
-    leadMinutes: 30,
+    status: 'approved' as const,
+    visible: true,
+    holidays: [],
+    prepMinutes: 30,
     daysAhead: 2,
     hours: Array.from({ length: 7 }, () => ({ open: 660, close: 1320 })),
   };
-  it('starts after the lead time and ends one slot before closing', () => {
-    const starts = slotStarts(open, '2026-03-10', NOON).map((d) => d.toISOString());
+  it('starts once food can be ready and ends an hour before closing', () => {
+    const starts = arrivalTimes(open, '2026-03-10', NOON).map((d) => d.toISOString());
     expect(starts[0]).toBe(istTime('12:30'));
-    expect(starts.at(-1)).toBe(istTime('21:45'));
+    expect(starts.at(-1)).toBe(istTime('21:00'));
   });
   it('uses the Indian calendar day, not the UTC one', () => {
     const lateEvening = new Date('2026-03-10T20:00:00Z'); // 01:30 on the 11th in India
-    expect(pickupDates(open, lateEvening)).toEqual(['2026-03-11', '2026-03-12', '2026-03-13']);
+    expect(arrivalDates(open, lateEvening)).toEqual(['2026-03-11', '2026-03-12', '2026-03-13']);
   });
-  it('offers nothing when closed that day, paused, inactive or out of range', () => {
-    expect(slotStarts({ ...open, hours: open.hours.map((d, i) => (i === 2 ? null : d)) }, '2026-03-10', NOON)).toEqual([]);
-    expect(slotStarts({ ...open, acceptingOrders: false }, '2026-03-10', NOON)).toEqual([]);
-    expect(slotStarts({ ...open, active: false }, '2026-03-10', NOON)).toEqual([]);
-    expect(slotStarts(open, '2026-03-13', NOON)).toEqual([]);
+  it('offers nothing when closed that day, on holiday, switched off, not approved or out of range', () => {
+    expect(arrivalTimes({ ...open, hours: open.hours.map((d, i) => (i === 2 ? null : d)) }, '2026-03-10', NOON)).toEqual([]);
+    expect(arrivalTimes({ ...open, visible: false }, '2026-03-10', NOON)).toEqual([]);
+    expect(arrivalTimes({ ...open, status: 'pending' }, '2026-03-10', NOON)).toEqual([]);
+    expect(arrivalTimes({ ...open, holidays: [{ date: '2026-03-10', reason: '' }] }, '2026-03-10', NOON)).toEqual([]);
+    expect(arrivalTimes(open, '2026-03-13', NOON)).toEqual([]);
   });
   it('rejects times that are not slot boundaries', () => {
     expect(isOffered(open, new Date(istTime('13:00')), NOON)).toBe(true);
@@ -92,12 +94,13 @@ describe('input rules', () => {
   it('refuses zero, negative, fractional and excessive quantities', () => {
     const body = (quantity: number) => ({
       restaurantId: 'a'.repeat(24),
-      pickupAt: istTime('13:00'),
+      party: 2,
+      arrivalAt: istTime('13:00'),
       expectedTotal: 0,
       lines: [{ itemId: 'b'.repeat(24), quantity }],
     });
-    expect(placeOrderSchema.safeParse(body(1)).success).toBe(true);
-    for (const quantity of [0, -5, 1.5, 21]) expect(placeOrderSchema.safeParse(body(quantity)).success).toBe(false);
+    expect(createBookingSchema.safeParse(body(1)).success).toBe(true);
+    for (const quantity of [0, -5, 1.5, 21]) expect(createBookingSchema.safeParse(body(quantity)).success).toBe(false);
   });
 });
 
@@ -110,6 +113,10 @@ describe('configuration', () => {
     } catch (e) {
       expect(String(e)).not.toContain('hunter2');
     }
+  });
+  it('needs a sender once a mail server is set', () => {
+    expect(() => loadConfig({ ...env, SMTP_URL: 'smtps://u:hunter2@mail.example' })).toThrow(/MAIL_FROM/);
+    expect(loadConfig({ ...env, SMTP_URL: 'smtps://u:p@mail.example', MAIL_FROM: 'a@b.example' }).SMTP_URL).toContain('smtps');
   });
   it('requires https origins in production', () => {
     expect(() => loadConfig({ ...env, NODE_ENV: 'production', APP_ORIGINS: 'http://a.example' })).toThrow(/https/);

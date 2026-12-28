@@ -10,14 +10,17 @@ import type { Config } from '../config.ts';
 import type { Database } from '../db/collections.ts';
 import { AppError } from '../errors.ts';
 import { simulatedDeposits, type DepositGateway } from '../payments/deposit.ts';
+import { createMailer, type Deliver } from '../mail/mailer.ts';
 import { createAuthService } from '../services/auth.ts';
 import { createBrowseService } from '../services/browse.ts';
-import { createKitchenService } from '../services/kitchens.ts';
-import { createOrderService } from '../services/orders.ts';
-import { createLimits, createSessionCookie, errorHandler, requireKnownOrigin } from './middleware.ts';
+import { createBookingService } from '../services/bookings.ts';
+import { createLiveHub, type LiveHub } from '../services/live.ts';
+import { createRestaurantService } from '../services/restaurants.ts';
+import { liveStream } from './live.ts';
+import { createLimits, createSessionCookie, errorHandler, idParam, requireKnownOrigin, requireUser } from './middleware.ts';
 import { authRoutes } from './routes/auth.ts';
-import { adminRoutes, staffRoutes } from './routes/back-office.ts';
-import { browseRoutes, orderRoutes } from './routes/shop.ts';
+import { adminRoutes, manageRoutes } from './routes/back-office.ts';
+import { bookingRoutes, browseRoutes } from './routes/guest.ts';
 
 export interface AppOptions {
   config: Config;
@@ -27,6 +30,9 @@ export interface AppOptions {
   webDir?: string;
   now?: () => Date;
   deposits?: DepositGateway;
+  /** Sends an email. Null keeps emails in the database only. */
+  deliver?: Deliver | null;
+  live?: LiveHub;
   limitMultiplier?: number;
 }
 
@@ -37,6 +43,8 @@ export function createApp({
   webDir,
   now = () => new Date(),
   deposits = simulatedDeposits,
+  deliver = null,
+  live = createLiveHub(),
   limitMultiplier = 1,
 }: AppOptions) {
   const app = express();
@@ -95,16 +103,24 @@ export function createApp({
   const cookie = createSessionCookie(production);
   const limits = createLimits(limitMultiplier);
   const auth = createAuthService(database);
-  const kitchens = createKitchenService(database);
-  const orders = createOrderService(database, deposits);
+  const mailer = createMailer(database, logger, deliver, config.ADMIN_EMAIL);
+  const publicUrl = (config.PUBLIC_URL || config.APP_ORIGINS[0]!).replace(/\/$/, '');
+  const restaurants = createRestaurantService(database, auth, mailer, live, publicUrl);
+  const bookings = createBookingService(database, deposits, live);
 
   const api = express.Router();
+  // Photos never change once stored, and a page may show many, so they skip the request limit below.
+  api.get('/photos/:id', async (req, res) => {
+    const { type, data } = await restaurants.photo(idParam(req, 'id'));
+    res.set({ 'Content-Type': type, 'Cache-Control': 'public, max-age=31536000, immutable' }).send(data);
+  });
   api.use(limits.everything, requireKnownOrigin(config.APP_ORIGINS), express.json({ limit: '32kb' }));
-  api.use('/auth', authRoutes(auth, cookie, limits));
+  api.get('/live', requireUser(auth, cookie), liveStream(live, auth, cookie));
+  api.use('/auth', authRoutes(auth, restaurants, cookie, limits));
   api.use('/restaurants', browseRoutes(createBrowseService(database), now));
-  api.use('/orders', orderRoutes(orders, auth, cookie, limits, now));
-  api.use('/staff/restaurants', staffRoutes(kitchens, orders, auth, cookie, now));
-  api.use('/admin', adminRoutes(kitchens, auth, cookie));
+  api.use('/bookings', bookingRoutes(bookings, auth, cookie, limits, now));
+  api.use('/manage', manageRoutes(restaurants, bookings, auth, cookie, limits, now));
+  api.use('/admin', adminRoutes(restaurants, bookings, mailer, auth, cookie, now));
   app.use('/api/v1', api);
   app.use('/api', () => {
     throw new AppError(404, 'NOT_FOUND', 'There is nothing at this address.');
@@ -112,6 +128,7 @@ export function createApp({
 
   if (webDir && existsSync(join(webDir, 'index.html'))) {
     app.use('/assets', express.static(join(webDir, 'assets'), { immutable: true, maxAge: '1y', fallthrough: false }));
+    app.use('/photos', express.static(join(webDir, 'photos'), { maxAge: '30d', fallthrough: false }));
     app.use(express.static(webDir, { index: false, maxAge: '1h' }));
     app.get('/{*path}', (_req, res) => {
       res.set('Cache-Control', 'no-cache').sendFile('index.html', { root: webDir });

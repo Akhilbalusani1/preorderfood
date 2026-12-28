@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Order, RestaurantInput } from '@pof/shared';
+import type { Booking, JoinInput } from '@pof/shared';
 import { ObjectId } from 'mongodb';
 import { pino } from 'pino';
 import request from 'supertest';
@@ -25,6 +25,10 @@ export async function createWorld(options: Partial<AppOptions> = {}) {
     TRUST_PROXY_HOPS: 0,
     MONGODB_URI: inject('mongoUri'),
     MONGODB_DB: `t_${randomUUID().slice(0, 8)}`,
+    PUBLIC_URL: 'http://localhost:4000',
+    SMTP_URL: '',
+    MAIL_FROM: '',
+    ADMIN_EMAIL: 'boss@real.co.in',
   };
   const database = await connectDatabase(config);
   await ensureSchema(database);
@@ -46,24 +50,28 @@ export async function createWorld(options: Partial<AppOptions> = {}) {
     if (role !== 'customer') await database.users.updateOne({ email }, { $set: { role, restaurantIds } });
     return { http, email, id: res.body.data.id as string };
   }
-  async function kitchen(overrides: Partial<RestaurantDoc> = {}) {
+  async function restaurant(overrides: Partial<RestaurantDoc> = {}) {
     serial += 1;
     const doc: RestaurantDoc = {
       _id: new ObjectId(),
-      slug: `kitchen-${serial}`,
-      name: `Kitchen ${serial}`,
+      slug: `place-${serial}`,
+      name: `Place ${serial}`,
       cuisine: 'Test',
       area: 'Town',
       address: '1 Test Road',
       phone: '+919876500000',
       description: '',
       taxRateBps: 500,
-      active: true,
-      acceptingOrders: true,
+      photo: '',
+      licence: '',
+      status: 'approved',
+      reviewNote: '',
+      visible: true,
+      holidays: [],
       hours: Array.from({ length: 7 }, () => ({ open: 660, close: 1320 })),
-      leadMinutes: 30,
+      prepMinutes: 30,
       daysAhead: 2,
-      slotCapacity: 6,
+      seats: 12,
       isSample: false,
       createdAt: NOON,
       updatedAt: NOON,
@@ -72,16 +80,17 @@ export async function createWorld(options: Partial<AppOptions> = {}) {
     await database.restaurants.insertOne(doc);
     return doc;
   }
-  async function item(restaurant: RestaurantDoc, overrides: Partial<MenuItemDoc> = {}) {
+  async function item(place: RestaurantDoc, overrides: Partial<MenuItemDoc> = {}) {
     serial += 1;
     const doc: MenuItemDoc = {
       _id: new ObjectId(),
-      restaurantId: restaurant._id,
+      restaurantId: place._id,
       name: `Dish ${serial}`,
       description: '',
       section: 'Mains',
       price: 10_000,
       diet: 'veg',
+      photo: '',
       available: true,
       stock: null,
       archived: false,
@@ -93,39 +102,45 @@ export async function createWorld(options: Partial<AppOptions> = {}) {
     await database.menuItems.insertOne(doc);
     return doc;
   }
-  const orderBody = (r: RestaurantDoc, lines: [MenuItemDoc, number][], extra: object = {}) => {
+  const bookingBody = (r: RestaurantDoc, lines: [MenuItemDoc, number][], extra: object = {}) => {
     const subtotal = lines.reduce((sum, [i, q]) => sum + i.price * q, 0);
     return {
       restaurantId: r._id.toHexString(),
+      party: 2,
       lines: lines.map(([i, quantity]) => ({ itemId: i._id.toHexString(), quantity })),
-      pickupAt: istTime('13:00'),
+      arrivalAt: istTime('13:00'),
       note: '',
       expectedTotal: subtotal + Math.round((subtotal * r.taxRateBps) / 10_000),
       ...extra,
     };
   };
-  const place = (http: ReturnType<typeof agent>, body: object, key: string = randomUUID()) =>
-    http.post('/api/v1/orders').set('Idempotency-Key', key).send(body);
-  async function placed(http: ReturnType<typeof agent>, r: RestaurantDoc, lines: [MenuItemDoc, number][], extra: object = {}): Promise<Order> {
-    const res = await place(http, orderBody(r, lines, extra));
-    if (res.status !== 201) throw new Error(`Order failed: ${res.text}`);
+  const book = (http: ReturnType<typeof agent>, body: object, key: string = randomUUID()) =>
+    http.post('/api/v1/bookings').set('Idempotency-Key', key).send(body);
+  async function booked(http: ReturnType<typeof agent>, r: RestaurantDoc, lines: [MenuItemDoc, number][], extra: object = {}): Promise<Booking> {
+    const res = await book(http, bookingBody(r, lines, extra));
+    if (res.status !== 201) throw new Error(`Booking failed: ${res.text}`);
     return res.body.data;
   }
+  const manage = (r: RestaurantDoc, path = '') => `/api/v1/manage/${r._id.toHexString()}${path}`;
   const close = async () => {
     await database.db.dropDatabase();
     await database.client.close();
   };
-  return { app, database, clock, agent, signUp, kitchen, item, orderBody, place, placed, close };
+  return { app, database, clock, agent, signUp, restaurant, item, bookingBody, book, booked, manage, close };
 }
 export type World = Awaited<ReturnType<typeof createWorld>>;
 
-export const restaurantInput: RestaurantInput = {
-  name: 'New Place',
-  slug: 'new-place',
-  cuisine: 'Coastal',
-  area: 'Indiranagar',
-  address: '1 Main Road',
-  phone: '9876543210',
-  description: '',
-  taxRateBps: 500,
+export const joinInput: JoinInput = {
+  owner: { name: 'Lakshmi Menon', email: 'lakshmi@appam.co.in', phone: '9876543210', password: PASSWORD },
+  restaurant: {
+    name: 'The Appam Table',
+    cuisine: 'Kerala',
+    area: 'HSR Layout',
+    address: '19, 27th Main Road',
+    phone: '9845000107',
+    description: 'Appams and stew',
+    licence: '',
+    photo: '',
+    seats: 30,
+  },
 };
