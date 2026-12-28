@@ -8,6 +8,7 @@ import { isCode } from '../api/client.ts';
 import { knownSummary, useMe, useRestaurant } from '../api/hooks.ts';
 import { TimePicker } from '../components/TimePicker.tsx';
 import { Confirm, DietMark, Empty, Icon, Loading, Marker, PageTitle, Photo, Problem, Roll, SPRING, Stepper } from '../components/ui.tsx';
+import { glide } from '../lib/glide.ts';
 import { cartFor, countOf, reconcile, setCart, subtotalOf, useCart, withQuantity, withVisit, type Cart } from '../lib/cart.ts';
 import { dayAndTime, dishes, hoursText, openingDate, phoneText, rupees, WEEKDAYS } from '../lib/format.ts';
 
@@ -81,7 +82,15 @@ function Menu({ menu, cart, onChange }: { menu: MenuItem[]; cart: Cart; onChange
       <div className="menu-bar">
         <nav aria-label="Menu sections">
           {sections.map((s) => (
-            <a key={s} href={`#${index(s)}`} aria-current={s === active || undefined} onClick={() => setCurrent(s)}>
+            <a
+              key={s}
+              href={`#${index(s)}`}
+              aria-current={s === active || undefined}
+              onClick={() => {
+                glide();
+                setCurrent(s);
+              }}
+            >
               <span>{s}</span>
               {s === active && <Marker id="menu-section" />}
             </a>

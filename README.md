@@ -55,7 +55,7 @@ Without a mail account, emails are kept under **Admin > Emails** and not sent. T
 | `npm run build` then `npm run test:e2e` | Browser tests in your installed Chrome, on port 4100 with their own database |
 | `npm run lint`, `npm run typecheck` | Static checks |
 | `npm run db:seed` | Adds missing demo data. Safe to repeat |
-| `npm run db:reset` | **Empties** the local database and seeds it again. Refuses any database that is not local |
+| `npm run db:reset` | **Empties** the local database and seeds it again. Refuses any database that is not local, and stops first if you have registered accounts of your own |
 
 No Chrome? Run `npx playwright install chromium` and set `PW_CHANNEL=chromium`.
 

@@ -209,6 +209,13 @@ try {
     if (config.NODE_ENV === 'production' || !['localhost', '127.0.0.1'].includes(host)) {
       throw new Error('Refusing to reset: --reset only works on a local, non-production database.');
     }
+    const own = await database.users.countDocuments({ email: { $not: /@demo\.example$/ } });
+    if (own > 0 && !process.argv.includes('--delete-my-accounts')) {
+      throw new Error(
+        `Nothing was deleted. This database holds ${own} account(s) that are not part of the demo, with their bookings. ` +
+          'To erase them too: npm run db:reset -- --delete-my-accounts',
+      );
+    }
     const names = (await database.db.listCollections({}, { nameOnly: true }).toArray()).map((c) => c.name);
     for (const name of names) await database.db.dropCollection(name);
     console.log(`Emptied local database ${config.MONGODB_DB}.`);

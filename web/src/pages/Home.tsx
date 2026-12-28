@@ -5,6 +5,7 @@ import { Link, useViewTransitionState } from 'react-router';
 import { useRestaurants } from '../api/hooks.ts';
 import { Convergence } from '../components/Convergence.tsx';
 import { Empty, Loading, Marker, Pager, PageTitle, Photo, Problem, SPRING } from '../components/ui.tsx';
+import { glide } from '../lib/glide.ts';
 import { dayAndTime } from '../lib/format.ts';
 
 const MotionLink = motion.create(Link);
@@ -68,7 +69,7 @@ export default function Home() {
               <strong>The kitchen</strong> starts cooking
             </p>
           </div>
-          <a className="button button-gold" href="#restaurants">
+          <a className="button button-gold" href="#restaurants" onClick={glide}>
             Find a table
           </a>
         </div>

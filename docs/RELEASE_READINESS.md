@@ -8,58 +8,63 @@ Measured on 28 December 2026 on one Windows 11 machine: Node 22.12, MongoDB 8.3.
 
 | Check | Command | Passed | Failed | Skipped |
 |---|---|---|---|---|
-| Server: rules, API, security, outage, on a real replica set | `npm test -w server` | 59 | 0 | 0 |
-| Interface units | `npm test -w web` | 8 | 0 | 0 |
-| Browser journeys, layout, accessibility | `npm run test:e2e` | 19 | 0 | 0 |
+| Server: rules, API, security, outage, on a real replica set | `npm test -w server` | 82 | 0 | 0 |
+| Interface units | `npm test -w web` | 12 | 0 | 0 |
+| Browser journeys, layout, accessibility | `npm run test:e2e` | 39 | 0 | 0 |
 | Lint | `npm run lint` | clean | | |
 | Types, all workspaces | `npm run typecheck` | clean | | |
-| Production build | `npm run build` | succeeds; 385 kB script, 122 kB compressed | | |
+| Production build | `npm run build` | succeeds; about 508 kB script, 166 kB compressed, and 4 MB of photos loaded as needed | | |
 | Known vulnerabilities | `npm audit` | 0 found | | |
 
-Every check in this table was repeated in a fresh clone with the same results.
+Earlier runs failed while the work was in progress. Defects in the product were fixed in the product: headings out of order in the admin list,
+and a scroll position carried from one page to another. Tests were corrected where they looked in the wrong place, clicked during a page
+transition, ran out of time on a busy computer, or expected the position to survive a full page load, which it does not (see limitations).
 
-Earlier runs failed while the work was in progress. The failures were fixed in the product where the product was wrong and in the test where
-the test was wrong; no assertion was loosened to get a pass. Defects found this way include a deposit requested for ₹0, an outage reported as a 500,
-an hours form too wide for phones, and a chosen pickup time that became unreadable under the pointer.
-
-## Drill in the fresh clone
+## Drill in a fresh clone
 
 | Check | Result |
 |---|---|
-| Database starts from one command and refuses unauthenticated reads | Pass |
-| First seed adds 3 accounts, 6 kitchens, 48 items, 3 orders; second adds none | Pass |
+| Installs, builds and starts its database from the README steps; database refuses unauthenticated reads | Pass |
+| First seed adds 5 accounts, 6 restaurants, 48 dishes, 4 bookings and one restaurant waiting for approval; second adds none | Pass |
 | MongoDB stopped under the running app: `live` 200, `ready` 503 in 2 s, API 503 in 5 s with no internal detail | Pass |
-| MongoDB back: app recovers without a restart; the order and session are still there | Pass, 2 s |
-| Production mode: refuses an `http` origin; cookie is `__Host-`, Secure, HttpOnly, SameSite=Lax; HSTS and CSP sent | Pass |
+| MongoDB back: app recovers without a restart; the booking and session are still there | Pass, 2 s |
+| Production mode: refuses an `http` origin; cookie is `__Host-`, Secure, HttpOnly, SameSite=Lax; HSTS, CSP and photos served | Pass |
 | Bad settings stop the server without printing their value; logs hold no password | Pass |
+
+The test suites were run in the working folder, not repeated in the clone.
 
 ## What the tests cover
 
-- **Money:** tax and deposit always balance; altered or outdated totals are refused; receipts survive menu changes.
-- **Races:** last portion, last pickup place, repeated submission, two staff on one order, two sign-ups with one email.
-- **Access:** no self-made admins; customers see only their orders; staff act only in their kitchens; removed access ends at once.
-- **Attacks:** cross-site writes, operator injection, unknown fields, oversized bodies, repeated sign-in attempts.
-- **Interface:** full journeys for all three roles; no sideways scrolling at 360, 768, 1280 and 1920 px; axe checks at 360 and 1280 px; keyboard ordering;
-  reduced motion; offline, outage and expired-session messages.
+- **Booking:** seats held for the whole visit, last seats, last portion, repeated submission, outdated totals, holidays, closing time.
+- **Contact:** messages both ways, live updates without reloading, a new time asked for, agreed, refused, and refused when seats are gone.
+- **Restaurants:** sign up, email to the admin, correct, accept, decline with a reason, send again, suspend, hide in an emergency.
+- **Access:** no self-made admins; guests see only their bookings; owners only their restaurants; blocked accounts stop at once.
+- **Attacks:** cross-site writes, operator injection, unknown fields, oversized bodies, false image files, repeated sign-in attempts.
+- **Interface:** full journeys for every role; no sideways scrolling at 360, 768, 1280 and 1920 px; axe checks on every page at 360 and 1280 px;
+  booking by keyboard; reduced motion; offline, outage and expired-session messages.
 
 ## Speed
 
-One request at a time, on this machine: kitchens list 4.5 ms median, menu 3.4 ms, order history 4.5 ms; slowest of 40 each was under 10 ms.
-This shows nothing is obviously slow. It is not a load test and does not predict a hosted service.
+One request at a time, on this machine while a browser test was also running: restaurants 9.8 ms median, menu 7.5 ms, bookings 9.9 ms; slowest of 40 each was
+under 25 ms. It is not a load test and does not predict a hosted service.
 
 ## Not tested
 
+- **Delivery through a real mail account.** Sending was tested with a stand-in; no account was available.
 - Load or many simultaneous users beyond the race tests.
 - Safari, Firefox and physical phones. Phone layouts were checked by size in Chrome.
 - A screen reader used by a person. Automated accessibility checks find only some problems.
-- Any hosted environment, MongoDB Atlas or a real HTTPS proxy.
-- macOS and Linux.
+- Any hosted environment, MongoDB Atlas or a real HTTPS proxy. macOS and Linux.
 - An independent security review.
 
 ## Known limitations
 
-- Deposits are simulated. There is no email, SMS or password recovery, and email addresses are not verified.
-- Rate limits reset when the server restarts and are not shared between instances.
-- An order nobody finishes stays current after its pickup time until staff close it.
+- The advance is simulated. There is no SMS or password recovery, and email addresses are not verified.
+- Seats are counted for the whole restaurant. There are no numbered tables, so a party of six may be offered seats that are spread out.
+- Rate limits and live updates live in one process. See [ARCHITECTURE.md](ARCHITECTURE.md).
+- Notices reach people only while the app is open, apart from the emails about sign-up.
+- A booking nobody finishes stays current after its arrival time until the restaurant closes it.
+- Taps are ignored for about a third of a second while one page turns into the next.
+- Reloading a long page returns to the top.
 - India Standard Time only.
-- ESLint 9 is used because version 10 needs a newer Node than 22.12; npm marks version 9 as no longer supported. It is a development tool and is not shipped.
+- ESLint 9 is used because version 10 needs a newer Node than 22.12. It is a development tool and is not shipped.

@@ -150,15 +150,21 @@ test('the chosen day and time stay readable under the pointer', async ({ page })
   await expect(page.locator('.days input:checked + span')).toHaveCSS('color', 'rgb(255, 255, 255)');
 });
 
-test('a page opened by address starts at the top, and going back returns to the same place', async ({ page }) => {
+test('pages start at the top, and going back returns to the same place', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 700 });
-  await page.goto('/credits');
-  await page.locator('.credits li').nth(20).scrollIntoViewIfNeeded();
-  const left = await page.evaluate(() => scrollY);
+  await page.goto('/');
+  const card = page.locator('.card').nth(4);
+  // Noted at the click itself, which may first scroll the card clear of the bottom bar.
+  await card.evaluate((el) => el.addEventListener('click', () => (document.documentElement.dataset.left = String(scrollY))));
+  await card.click();
+  await expect(page.locator('.dish').first()).toBeVisible();
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  const left = Number(await page.evaluate(() => document.documentElement.dataset.left));
   expect(left).toBeGreaterThan(200);
+  await page.goBack();
+  await expect.poll(async () => Math.abs((await page.evaluate(() => scrollY)) - left)).toBeLessThan(5);
+  // A different address opened in the same tab does not inherit this position.
   await page.goto('/join');
   await expect(page.locator('.join form')).toBeVisible();
   expect(await page.evaluate(() => scrollY)).toBe(0);
-  await page.goBack();
-  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(left - 50);
 });
