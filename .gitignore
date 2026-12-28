@@ -5,9 +5,6 @@ dist/
 !.env.example
 .data/
 *.log
-*.db
-__pycache__/
-venv/
 test-results/
 playwright-report/
 .DS_Store
