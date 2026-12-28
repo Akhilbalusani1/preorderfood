@@ -5,7 +5,7 @@
    │  same origin, HttpOnly session cookie
    ▼
  Express 5 (Node 22) ── serves the built React app and /api/v1
-   │   routes → services → repositories
+   │   routes → services → collections
    ▼
  MongoDB replica set (preorderfood_v2)
 ```
